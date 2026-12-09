@@ -133,6 +133,11 @@ class StateStore:
                 canonical_event_id TEXT NOT NULL REFERENCES events(event_id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_event_aliases_canonical ON event_aliases(canonical_event_id);
+
+            CREATE TABLE IF NOT EXISTS topic_state (
+                topic TEXT PRIMARY KEY,
+                last_processed_utc TEXT NOT NULL
+            );
             """
         )
         # Safe additive migrations for pre-existing DBs
@@ -615,6 +620,38 @@ class StateStore:
             for ev in events:
                 ev["linked_alerts"] = by_ev.get(ev["event_id"], [])
         return events
+
+    def record_topic_processed(self, topic: str, processed_utc: str | None = None) -> None:
+        ts = processed_utc or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self._conn.execute(
+            """
+            INSERT INTO topic_state (topic, last_processed_utc)
+            VALUES (?, ?)
+            ON CONFLICT(topic) DO UPDATE SET last_processed_utc = excluded.last_processed_utc
+            """,
+            (topic, ts),
+        )
+        self._conn.commit()
+
+    def get_topic_last_processed(self, topic: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT last_processed_utc FROM topic_state WHERE topic = ?",
+            (topic,),
+        ).fetchone()
+        return str(row["last_processed_utc"]) if row else None
+
+    def update_event_visibility(
+        self,
+        event_id: str,
+        overall_status: str,
+        summary: dict[str, Any],
+    ) -> None:
+        """Refresh computed observability status & summary for periodic dashboard updates."""
+        self._conn.execute(
+            "UPDATE events SET overall_status = ?, summary_json = ? WHERE event_id = ?",
+            (overall_status, json.dumps(summary), event_id),
+        )
+        self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()

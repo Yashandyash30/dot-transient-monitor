@@ -920,6 +920,181 @@ class TestAntiSpamAndPipeline(unittest.TestCase):
             self.assertIn("6.121", index_html)
             pipe.store.close()
 
+    def test_telegram_recency_gate_mutes_old_catchup_but_updates_state_and_reports(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = load_config()
+            cfg.storage["db_path"] = str(tmp_path / "state.db")
+            cfg.web["reports_dir"] = str(tmp_path / "reports")
+            cfg.alerts["notify_statuses"] = ["OBSERVABLE_NOW", "OBSERVABLE_TONIGHT"]
+            cfg.telegram["max_alert_age_hours"] = 6.0
+
+            pipe = AlertPipeline(cfg)
+            # 10h old (> 6h Telegram recency gate, < 72h replay filter)
+            old_pub = (datetime.now(timezone.utc) - timedelta(hours=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            catchup_alert = ParsedAlert(
+                source_id="circular:49001",
+                source_type="circular",
+                category="GRB",
+                event_id="GRB261209C",
+                title="GRB 261209C: Swift-XRT catch-up position",
+                url="https://gcn.nasa.gov/circulars/49001",
+                ra_deg=75.0,
+                dec_deg=20.0,
+                error_arcsec=5.0,
+                trigger_time_utc=old_pub,
+                published_at_utc=old_pub,
+                event_date="2026-12-09",
+                submitter="Swift Team",
+                raw_text="Catch-up body",
+                aliases=["GRB261209C"],
+                instrument="Swift",
+            )
+            res = pipe.process_alert(catchup_alert, dry_run=False, force=False, notify=False)
+            self.assertFalse(res.get("skipped", False))
+            self.assertFalse(res["should_notify"])
+            self.assertFalse(res["telegram_sent"])
+            self.assertIn("catchup_too_old", res["reason"])
+
+            ev = pipe.store.get_event("GRB261209C")
+            self.assertIsNotNone(ev)
+            assert ev is not None
+            self.assertEqual(ev["was_notified"], 0)
+            self.assertTrue((cfg.reports_dir / "GRB261209C.html").is_file())
+            self.assertIn("GRB261209C", (cfg.reports_dir / "index.html").read_text(encoding="utf-8"))
+            pipe.store.close()
+
+    def test_heartbeat_watchdog_and_manual_post_processing_commit(self) -> None:
+        from types import SimpleNamespace
+        from dot_monitor.gcn_stream import HEARTBEAT_TOPIC, WatchdogTimeoutError, run_kafka_consumer
+
+        class FakeMsg:
+            def __init__(self, topic: str, value: bytes, err=None) -> None:
+                self._topic = topic
+                self._value = value
+                self._err = err
+
+            def topic(self) -> str:
+                return self._topic
+
+            def value(self) -> bytes:
+                return self._value
+
+            def error(self):
+                return self._err
+
+        class FakeConsumer:
+            def __init__(self, messages: list[FakeMsg | None]) -> None:
+                self._messages = list(messages)
+                self.subscribed: list[str] = []
+                self.commits: list[tuple[str, bool]] = []
+                self.closed = False
+
+            def list_topics(self, timeout: int = 20):
+                return SimpleNamespace(
+                    topics={
+                        "gcn.circulars": object(),
+                        "gcn.classic.text.FERMI_GBM_FIN_POS": object(),
+                        HEARTBEAT_TOPIC: object(),
+                    }
+                )
+
+            def subscribe(self, topics, on_assign=None) -> None:
+                self.subscribed = list(topics)
+
+            def poll(self, timeout: float = 1.0):
+                if self._messages:
+                    return self._messages.pop(0)
+                return None
+
+            def commit(self, message=None, asynchronous: bool = True) -> None:
+                self.commits.append((message.topic(), asynchronous))
+
+            def close(self) -> None:
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = load_config()
+            cfg.storage["db_path"] = str(tmp_path / "state.db")
+            cfg.web["reports_dir"] = str(tmp_path / "reports")
+            store = StateStore(cfg.db_path)
+
+            # (1) Heartbeat + failing alert (NOT committed) + valid alert (committed synchronously after on_alert)
+            valid_notice = (
+                "NOTICE_TYPE:     Fermi-GBM Final Position\n"
+                "NOTICE_DATE:     Wed 09 Dec 26 17:56:12 UT\n"
+                "TRIGGER_NUM:     818521401\n"
+                "GRB_RA:          292.133d\n"
+                "GRB_DEC:         +6.121d\n"
+                "GRB_ERROR:       10.04 deg\n"
+            ).encode("utf-8")
+            msgs = [
+                FakeMsg(HEARTBEAT_TOPIC, b'{"alert_datetime":"2026-12-09T18:00:00Z"}'),
+                FakeMsg("gcn.classic.text.FERMI_GBM_FIN_POS", valid_notice),
+                FakeMsg("gcn.classic.text.FERMI_GBM_FIN_POS", valid_notice),
+            ]
+            fake_consumer = FakeConsumer(msgs)
+            order: list[str] = []
+            calls = {"n": 0}
+
+            def on_alert(alert: ParsedAlert) -> None:
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise RuntimeError("transient handler failure")
+                order.append(f"handled:{alert.event_id}")
+
+            orig_commit = fake_consumer.commit
+
+            def tracked_commit(message=None, asynchronous: bool = True) -> None:
+                order.append(f"commit:{message.topic()}:async={asynchronous}")
+                orig_commit(message=message, asynchronous=asynchronous)
+
+            fake_consumer.commit = tracked_commit  # type: ignore[method-assign]
+
+            run_kafka_consumer(
+                cfg,
+                on_alert,
+                store=store,
+                heartbeat_timeout_sec=30.0,
+                consumer_factory=lambda _cfg: fake_consumer,
+                max_messages=2,
+            )
+
+            self.assertIn(HEARTBEAT_TOPIC, fake_consumer.subscribed)
+            # Heartbeat did NOT create any events or topic_state rows
+            self.assertEqual(len(store.recent_events()), 0)
+            self.assertIsNone(store.get_topic_last_processed(HEARTBEAT_TOPIC))
+            # Data topic recorded in topic_state and committed synchronously strictly AFTER handler succeeded
+            self.assertIsNotNone(store.get_topic_last_processed("gcn.classic.text.FERMI_GBM_FIN_POS"))
+            self.assertEqual(
+                order,
+                [
+                    f"commit:{HEARTBEAT_TOPIC}:async=False",
+                    "handled:FERMI_GBM_818521401",
+                    "commit:gcn.classic.text.FERMI_GBM_FIN_POS:async=False",
+                ],
+            )
+            self.assertTrue(fake_consumer.closed)
+
+            # (2) Watchdog timeout triggers WatchdogTimeoutError cleanly when no messages arrive
+            watchdog_notes: list[str] = []
+            silent_consumer = FakeConsumer([])
+            with self.assertRaises(WatchdogTimeoutError):
+                run_kafka_consumer(
+                    cfg,
+                    lambda _a: None,
+                    store=store,
+                    heartbeat_timeout_sec=0.05,
+                    on_watchdog_timeout=watchdog_notes.append,
+                    consumer_factory=lambda _cfg: silent_consumer,
+                )
+            self.assertEqual(len(watchdog_notes), 1)
+            self.assertTrue(silent_consumer.closed)
+            store.close()
+
 
 if __name__ == "__main__":
     unittest.main()

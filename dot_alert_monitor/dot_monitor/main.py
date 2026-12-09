@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import threading
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,12 +15,18 @@ from astropy.coordinates import SkyCoord
 
 from .config import AppConfig, load_config
 from .gcn_stream import (
+    WatchdogTimeoutError,
     fetch_circular_rest,
     replay_kafka_notices,
     run_kafka_consumer,
     search_circulars_for_event,
 )
-from .notifier import format_telegram_html, send_telegram_alert, send_telegram_text
+from .notifier import (
+    format_telegram_html,
+    send_admin_health_notice,
+    send_telegram_alert,
+    send_telegram_text,
+)
 from .observability import ObservabilityEngine
 from .parser import (
     ParsedAlert,
@@ -187,8 +194,31 @@ class AlertPipeline:
             notify_statuses.add("MARGINAL")
         min_shrink = float(self.cfg.alerts.get("min_error_shrink_fraction", 0.30))
 
+        # Telegram recency gate: during automatic catch-up, still ingest & update reports, but mute old alerts
+        tg_max_age_h = self.cfg.telegram_max_alert_age_hours
+        alert_ref_dt = parse_utc_timestamp(alert.published_at_utc or alert.trigger_time_utc)
+        is_too_old_for_telegram = False
+        alert_age_h: float | None = None
+        if (
+            not force
+            and alert.category != "MANUAL"
+            and tg_max_age_h is not None
+            and alert_ref_dt is not None
+        ):
+            alert_age_h = (datetime.now(timezone.utc) - alert_ref_dt).total_seconds() / 3600.0
+            if alert_age_h > tg_max_age_h:
+                is_too_old_for_telegram = True
+                logger.info(
+                    "Muting Telegram for %s: alert age %.1fh exceeds telegram.max_alert_age_hours %.1fh (updating state & reports only)",
+                    canonical_id,
+                    alert_age_h,
+                    tg_max_age_h,
+                )
+
         if is_err_too_large:
             should_update, reason = False, f"error_too_large ({eval_err_arcmin:.2f}' > {max_err_arcmin:.1f}')"
+        elif is_too_old_for_telegram and alert_age_h is not None and tg_max_age_h is not None:
+            should_update, reason = False, f"catchup_too_old ({alert_age_h:.1f}h > {tg_max_age_h:.1f}h)"
         else:
             should_update, reason = (
                 (True, "forced")
@@ -197,7 +227,12 @@ class AlertPipeline:
                     canonical_id, effective_status, alert.error_arcsec, min_shrink
                 )
             )
-        should_notify = (not is_err_too_large) and (effective_status in notify_statuses) and should_update
+        should_notify = (
+            (not is_err_too_large)
+            and (not is_too_old_for_telegram)
+            and (effective_status in notify_statuses)
+            and should_update
+        )
 
         slug = safe_slug(canonical_id)
         dot_cfg = self.cfg.telescopes.get("DOT_3.6m")
@@ -435,6 +470,44 @@ class AlertPipeline:
             "html_path": str(html_path) if html_path else None,
         }
 
+    def refresh_dashboard(self) -> Path:
+        """Re-evaluate visibility badges for recent active events and regenerate index.html."""
+        events = self.store.recent_events(limit=100, include_alerts=True)
+        now_date = datetime.now(timezone.utc).date()
+        for ev in events:
+            if ev.get("category") == "MANUAL" or ev.get("overall_status") == "ERR_TOO_LARGE":
+                continue
+            if ev.get("ra_deg") is None or ev.get("dec_deg") is None:
+                continue
+            ev_date_str = ev.get("event_date")
+            if ev_date_str:
+                try:
+                    if (now_date - datetime.strptime(ev_date_str, "%Y-%m-%d").date()).days > 14:
+                        continue
+                except ValueError:
+                    pass
+            try:
+                obs = self.engine.evaluate(
+                    ra_deg=float(ev["ra_deg"]),
+                    dec_deg=float(ev["dec_deg"]),
+                    error_arcsec=ev.get("error_arcsec"),
+                )
+                summary = {
+                    t_key: {
+                        "status": rep.status,
+                        "window_ist": f"{rep.obs_start_ist}-{rep.obs_end_ist}" if rep.obs_start_ist else None,
+                        "duration_h": rep.obs_duration_hours,
+                    }
+                    for t_key, rep in obs.telescopes.items()
+                }
+                self.store.update_event_visibility(ev["event_id"], obs.overall_status, summary)
+            except Exception:
+                logger.debug("Dashboard refresh skipped %s", ev.get("event_id"), exc_info=True)
+        return generate_index_html(
+            self.store.recent_events(limit=100, include_alerts=True),
+            self.cfg.reports_dir,
+        )
+
 
 def _parse_coord_arg(ra_str: str, dec_str: str) -> tuple[float, float]:
     try:
@@ -575,8 +648,40 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.daemon:
         logger.info("Starting DOT/DFOT GCN Alert Monitor daemon...")
-        run_kafka_consumer(cfg, lambda a: pipeline.process_alert(a))
-        return 0
+        stop_refresh = threading.Event()
+        refresh_interval_sec = 20 * 60
+
+        def _periodic_refresh() -> None:
+            while not stop_refresh.wait(refresh_interval_sec):
+                try:
+                    pipeline.refresh_dashboard()
+                    logger.info("Periodic dashboard refresh completed (index.html updated).")
+                except Exception:
+                    logger.exception("Periodic dashboard refresh failed")
+
+        refresh_thread = threading.Thread(
+            target=_periodic_refresh, name="dashboard-refresh", daemon=True
+        )
+        refresh_thread.start()
+
+        def _on_watchdog(reason: str) -> None:
+            send_admin_health_notice(
+                cfg,
+                f"⚠️ <b>DOT Alert Monitor watchdog triggered</b>\n{reason}",
+            )
+
+        try:
+            run_kafka_consumer(
+                cfg,
+                lambda a: pipeline.process_alert(a),
+                store=pipeline.store,
+                on_watchdog_timeout=_on_watchdog,
+            )
+            return 0
+        except WatchdogTimeoutError:
+            return 1
+        finally:
+            stop_refresh.set()
 
     return 0
 

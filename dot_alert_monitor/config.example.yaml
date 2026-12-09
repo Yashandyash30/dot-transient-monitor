@@ -72,8 +72,10 @@ gcn:
     - "gcn.notices.svom.voevent.vt"
     - "gcn.notices.chime.frb"
     - "gcn.notices.dsa110.frb"
-  consumer_group: "dot-alert-monitor-v1"
-  auto_offset_reset: "latest"
+  consumer_group: "dot-transient-monitor-prod"
+  auto_offset_reset: "earliest"
+  startup_catchup_hours: 24
+  heartbeat_timeout_sec: 300
   rest_circular_url: "https://gcn.nasa.gov/circulars/{circular_id}.json"
 
 filters:
@@ -111,6 +113,10 @@ alerts:
   attach_plot: true
   min_error_shrink_fraction: 0.30
   notify_missing_coords: false
+
+telegram:
+  # Suppress Telegram during automatic catch-up for alerts older than this many hours
+  max_alert_age_hours: 6.0
 
 web:
   host: "127.0.0.1"

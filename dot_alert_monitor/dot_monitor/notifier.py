@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import time
 from pathlib import Path
 
 import requests
@@ -171,4 +172,41 @@ def send_telegram_text(cfg: AppConfig, text: str) -> bool:
         )
         resp.raise_for_status()
         any_sent = True
+    return any_sent
+
+
+_last_admin_notice_mono: float = 0.0
+
+
+def send_admin_health_notice(
+    cfg: AppConfig,
+    text: str,
+    *,
+    min_interval_sec: float = 1800.0,
+) -> bool:
+    """Send a throttled health notice ONLY to personal/admin chat IDs (never public @channels)."""
+    global _last_admin_notice_mono
+    now_mono = time.monotonic()
+    if _last_admin_notice_mono and (now_mono - _last_admin_notice_mono) < min_interval_sec:
+        logger.debug("Skipping throttled admin health notice.")
+        return False
+    token = cfg.telegram_bot_token
+    admin_ids = cfg.admin_chat_ids
+    if not token or not admin_ids:
+        return False
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    any_sent = False
+    for chat_id in admin_ids:
+        try:
+            resp = requests.post(
+                url,
+                json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
+                timeout=15,
+            )
+            resp.raise_for_status()
+            any_sent = True
+        except Exception:
+            logger.warning("Failed to send admin health notice to %s", chat_id, exc_info=True)
+    if any_sent:
+        _last_admin_notice_mono = now_mono
     return any_sent

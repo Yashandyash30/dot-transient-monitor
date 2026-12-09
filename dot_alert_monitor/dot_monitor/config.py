@@ -67,6 +67,7 @@ class AppConfig:
     alerts: dict[str, Any]
     web: dict[str, Any]
     storage: dict[str, Any]
+    telegram: dict[str, Any] = field(default_factory=dict)
 
     @property
     def enabled_categories(self) -> set[str]:
@@ -90,6 +91,28 @@ class AppConfig:
     def max_alert_age_hours(self) -> float | None:
         val = self.filters.get("max_alert_age_hours")
         return float(val) if val is not None else None
+
+    @property
+    def gcn_group_id(self) -> str:
+        return (
+            os.environ.get("GCN_GROUP_ID")
+            or str(self.gcn.get("consumer_group") or "dot-transient-monitor-prod")
+        ).strip()
+
+    @property
+    def startup_catchup_hours(self) -> float:
+        return float(self.gcn.get("startup_catchup_hours", 24.0))
+
+    @property
+    def heartbeat_timeout_sec(self) -> float:
+        return float(self.gcn.get("heartbeat_timeout_sec", 300.0))
+
+    @property
+    def telegram_max_alert_age_hours(self) -> float | None:
+        if "max_alert_age_hours" in self.telegram:
+            val = self.telegram.get("max_alert_age_hours")
+            return float(val) if val is not None else None
+        return 6.0
 
     @property
     def reports_dir(self) -> Path:
@@ -132,6 +155,11 @@ class AppConfig:
         """Parse comma-separated Telegram targets (numeric IDs or @channel handles)."""
         raw = self.telegram_chat_id
         return [c.strip() for c in raw.split(",") if c.strip()]
+
+    @property
+    def admin_chat_ids(self) -> list[str]:
+        """Personal/admin Telegram chat IDs only (excludes public @channel handles)."""
+        return [c for c in self.telegram_chat_ids if not c.startswith("@")]
 
 
 def load_config(config_path: str | Path | None = None) -> AppConfig:
@@ -181,4 +209,5 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
         alerts=raw.get("alerts", {}),
         web=raw.get("web", {}),
         storage=raw.get("storage", {}),
+        telegram=raw.get("telegram", {}),
     )

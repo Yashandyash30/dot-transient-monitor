@@ -13,9 +13,15 @@ import certifi
 import requests
 
 from .config import AppConfig
-from .parser import ParsedAlert, parse_circular, parse_notice
+from .parser import ParsedAlert, parse_circular, parse_notice, parse_utc_timestamp
 
 logger = logging.getLogger(__name__)
+
+HEARTBEAT_TOPIC = "gcn.heartbeat"
+
+
+class WatchdogTimeoutError(RuntimeError):
+    """Raised when no Kafka message or heartbeat arrives within heartbeat_timeout_sec."""
 
 
 def fetch_circular_rest(circular_id: int, cfg: AppConfig, timeout: int = 15) -> dict:
@@ -97,25 +103,107 @@ def build_kafka_consumer(cfg: AppConfig, *, group_id: str | None = None):
         "security.protocol": "sasl_ssl",
         "sasl.mechanisms": "OAUTHBEARER",
         "ssl.ca.location": certifi.where(),
-        "group.id": group_id or cfg.gcn.get("consumer_group", "dot-alert-monitor-v1"),
-        "auto.offset.reset": cfg.gcn.get("auto_offset_reset", "latest"),
+        "group.id": group_id or cfg.gcn_group_id,
+        "auto.offset.reset": cfg.gcn.get("auto_offset_reset", "earliest"),
         "enable.auto.commit": False,
         "oauth_cb": oauth_cb,
     }
     return confluent_kafka.Consumer(kafka_conf)
 
 
-def run_kafka_consumer(cfg: AppConfig, on_alert: Callable[[ParsedAlert], None]) -> None:
-    """Connect to NASA GCN Kafka and dispatch matching alerts to on_alert."""
+def _apply_initial_catchup_offsets(
+    consumer,
+    partitions,
+    cfg: AppConfig,
+    store=None,
+) -> None:
+    """On partition assignment, bound uncommitted partitions to (now - startup_catchup_hours) instead of full archive."""
+    import confluent_kafka
+
+    try:
+        committed = consumer.committed(partitions, timeout=15)
+    except Exception as exc:
+        logger.warning("Could not query committed offsets (%s); assigning as-is", exc)
+        consumer.assign(partitions)
+        return
+
+    fallback_ms = int((time.time() - cfg.startup_catchup_hours * 3600.0) * 1000)
+    assigned = []
+    seek_reqs = []
+    seek_indices: dict[tuple[str, int], int] = {}
+
+    for tp in committed:
+        if tp.offset is not None and tp.offset >= 0:
+            assigned.append(tp)
+            continue
+        if tp.topic == HEARTBEAT_TOPIC:
+            assigned.append(
+                confluent_kafka.TopicPartition(tp.topic, tp.partition, confluent_kafka.OFFSET_END)
+            )
+            continue
+        start_ms = fallback_ms
+        if store is not None:
+            last_iso = store.get_topic_last_processed(tp.topic)
+            last_dt = parse_utc_timestamp(last_iso) if last_iso else None
+            if last_dt is not None:
+                start_ms = max(int(last_dt.timestamp() * 1000), fallback_ms)
+        seek_indices[(tp.topic, tp.partition)] = len(assigned)
+        assigned.append(tp)
+        seek_reqs.append(confluent_kafka.TopicPartition(tp.topic, tp.partition, start_ms))
+
+    if seek_reqs:
+        try:
+            resolved = consumer.offsets_for_times(seek_reqs, timeout=20)
+            for rtp in resolved:
+                idx = seek_indices[(rtp.topic, rtp.partition)]
+                if rtp.offset is not None and rtp.offset >= 0:
+                    assigned[idx] = confluent_kafka.TopicPartition(
+                        rtp.topic, rtp.partition, rtp.offset
+                    )
+                else:
+                    assigned[idx] = confluent_kafka.TopicPartition(
+                        rtp.topic, rtp.partition, confluent_kafka.OFFSET_END
+                    )
+            logger.info(
+                "Initialized %d uncommitted partition(s) with %.1fh catch-up window.",
+                len(seek_reqs),
+                cfg.startup_catchup_hours,
+            )
+        except Exception as exc:
+            logger.warning("offsets_for_times failed during catch-up (%s); using broker defaults", exc)
+
+    consumer.assign(assigned)
+
+
+def run_kafka_consumer(
+    cfg: AppConfig,
+    on_alert: Callable[[ParsedAlert], None],
+    *,
+    store=None,
+    heartbeat_timeout_sec: float | None = None,
+    on_watchdog_timeout: Callable[[str], None] | None = None,
+    consumer_factory: Callable[[AppConfig], object] | None = None,
+    max_messages: int | None = None,
+) -> None:
+    """Connect to NASA GCN Kafka with persistent offsets, heartbeat watchdog, and manual post-processing commit."""
     desired_topics = list(cfg.gcn.get("topics", ["gcn.circulars"]))
+    if HEARTBEAT_TOPIC not in desired_topics:
+        desired_topics.append(HEARTBEAT_TOPIC)
     enabled = cfg.enabled_categories
     patterns = cfg.filter_patterns
+    watchdog_sec = (
+        float(heartbeat_timeout_sec)
+        if heartbeat_timeout_sec is not None
+        else cfg.heartbeat_timeout_sec
+    )
+    make_consumer = consumer_factory or build_kafka_consumer
 
     backoff = 5
+    handled_count = 0
     while True:
         consumer = None
         try:
-            consumer = build_kafka_consumer(cfg)
+            consumer = make_consumer(cfg)
 
             try:
                 available = set(consumer.list_topics(timeout=20).topics.keys())
@@ -129,28 +217,72 @@ def run_kafka_consumer(cfg: AppConfig, on_alert: Callable[[ParsedAlert], None]) 
                 logger.warning("Could not list topics (%s); subscribing directly to %s", exc, desired_topics)
                 active_topics = desired_topics
 
-            consumer.subscribe(active_topics)
-            logger.info("Subscribed to %d GCN Kafka topics: %s", len(active_topics), active_topics)
+            def _on_assign(c, partitions):
+                _apply_initial_catchup_offsets(c, partitions, cfg, store=store)
+
+            consumer.subscribe(active_topics, on_assign=_on_assign)
+            logger.info(
+                "Subscribed to %d GCN Kafka topics (group=%s, watchdog=%.0fs): %s",
+                len(active_topics),
+                cfg.gcn_group_id,
+                watchdog_sec,
+                active_topics,
+            )
             backoff = 5
+            last_activity_mono = time.monotonic()
+            last_hb_log_mono = 0.0
+            heartbeat_count = 0
 
             while True:
                 msg = consumer.poll(timeout=1.0)
                 if msg is None:
+                    idle = time.monotonic() - last_activity_mono
+                    if watchdog_sec > 0 and idle >= watchdog_sec:
+                        reason = (
+                            f"GCN Kafka watchdog timeout: no message or heartbeat for {idle:.0f}s "
+                            f"(limit {watchdog_sec:.0f}s); exiting for systemd restart."
+                        )
+                        logger.warning(reason)
+                        if on_watchdog_timeout is not None:
+                            try:
+                                on_watchdog_timeout(reason)
+                            except Exception:
+                                logger.debug("Watchdog callback error", exc_info=True)
+                        raise WatchdogTimeoutError(reason)
                     continue
+
                 if msg.error():
                     logger.error("Kafka message error: %s", msg.error())
                     continue
 
+                last_activity_mono = time.monotonic()
                 topic = msg.topic()
                 raw_value = msg.value()
-                alert: ParsedAlert | None = None
 
+                if topic == HEARTBEAT_TOPIC:
+                    heartbeat_count += 1
+                    now_m = time.monotonic()
+                    if heartbeat_count == 1 or (now_m - last_hb_log_mono) >= 600.0:
+                        logger.info("GCN Kafka heartbeat OK (#%d)", heartbeat_count)
+                        last_hb_log_mono = now_m
+                    else:
+                        logger.debug("GCN Kafka heartbeat #%d", heartbeat_count)
+                    consumer.commit(message=msg, asynchronous=False)
+                    handled_count += 1
+                    if max_messages is not None and handled_count >= max_messages:
+                        return
+                    continue
+
+                alert: ParsedAlert | None = None
                 if topic == "gcn.circulars":
                     try:
                         payload = json.loads(raw_value.decode("utf-8"))
                     except Exception as exc:
                         logger.warning("Invalid JSON on gcn.circulars: %s", exc)
-                        consumer.commit(msg)
+                        consumer.commit(message=msg, asynchronous=False)
+                        handled_count += 1
+                        if max_messages is not None and handled_count >= max_messages:
+                            return
                         continue
                     alert = parse_circular(payload, patterns, enabled_categories=enabled)
                 else:
@@ -160,11 +292,18 @@ def run_kafka_consumer(cfg: AppConfig, on_alert: Callable[[ParsedAlert], None]) 
                     try:
                         on_alert(alert)
                     except Exception:
-                        logger.exception("Error handling alert %s", alert.source_id)
+                        logger.exception("Error handling alert %s; offset NOT committed", alert.source_id)
                         continue
 
-                consumer.commit(msg)
+                consumer.commit(message=msg, asynchronous=False)
+                if store is not None:
+                    store.record_topic_processed(topic)
+                handled_count += 1
+                if max_messages is not None and handled_count >= max_messages:
+                    return
 
+        except WatchdogTimeoutError:
+            raise
         except KeyboardInterrupt:
             logger.info("Shutting down GCN Kafka consumer.")
             break
