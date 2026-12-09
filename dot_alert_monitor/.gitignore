@@ -1,0 +1,27 @@
+# Secrets and local environment config
+.env
+.env.*
+!.env.example
+config.yaml
+
+# Local database, generated reports, and symlinks
+state.db
+state.db-journal
+state.db-wal
+state.db-shm
+reports/*.html
+reports/*.png
+reports/planner
+
+# Local machine systemd units (use deploy/*.service.example for templates)
+systemd/*.service
+
+# Logs and Python caches
+*.log
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
+.taste-skill/

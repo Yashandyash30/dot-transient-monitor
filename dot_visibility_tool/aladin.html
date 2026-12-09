@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Devasthal Full Aladin &amp; Catalogs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://aladin.cds.unistra.fr/AladinLite/api/v3/latest/aladin.min.css">
+  <script src="https://aladin.cds.unistra.fr/AladinLite/api/v3/latest/aladin.js" charset="utf-8"></script>
+  <style>
+    :root {
+      --bg-main: #0A0B0D;
+      --bg-panel: rgba(18, 20, 23, 0.86);
+      --border: rgba(255, 255, 255, 0.09);
+      --border-hi: rgba(255, 255, 255, 0.18);
+      --brass: #9A7E3B;
+      --brass-hi: #B29347;
+      --parchment: #D2CF9A;
+      --text: #ECECE8;
+      --muted: #7E8590;
+      --font-sans: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--bg-main);
+      color: var(--text);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #aladinFull {
+      width: 100vw;
+      height: 100vh;
+      position: fixed;
+      inset: 0;
+      background: #000;
+    }
+    #aladinFull.flip-x canvas { transform: scaleX(-1); }
+    #aladinFull.flip-y canvas { transform: scaleY(-1); }
+    #aladinFull.flip-x.flip-y canvas { transform: scale(-1, -1); }
+
+    /* Top-Left Target & Instrument HUD */
+    .hud-top-left {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 40;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 14px;
+      background: var(--bg-panel);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      white-space: nowrap;
+      max-width: calc(100vw - 24px);
+      overflow-x: auto;
+    }
+    .hud-target { color: var(--parchment); font-weight: 700; }
+    .hud-sep { color: var(--muted); opacity: 0.5; }
+    .hud-meta { color: var(--text); }
+    .hud-flip-badge {
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(154, 126, 59, 0.24);
+      border: 1px solid rgba(154, 126, 59, 0.75);
+      color: var(--parchment);
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .hud-flip-badge[hidden] { display: none; }
+    .hud-slit-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      font-size: 10.5px;
+      cursor: pointer;
+    }
+    .hud-slit-toggle:has(input:checked) {
+      border-color: rgba(154, 126, 59, 0.75);
+      background: rgba(154, 126, 59, 0.22);
+      color: var(--parchment);
+    }
+    .hud-slit-toggle input { accent-color: var(--brass); cursor: pointer; }
+    .hud-ch-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .hud-ch-input {
+      width: 52px;
+      background: #0A0B0D;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 2px 5px;
+      color: var(--parchment);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      text-align: right;
+      outline: none;
+    }
+    .hud-ch-input:focus { border-color: var(--brass); }
+
+    /* Floating Right-Side Catalogs Panel */
+    .cat-panel {
+      position: fixed;
+      top: 58px;
+      right: 14px;
+      z-index: 45;
+      width: 248px;
+      background: var(--bg-panel);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+      overflow: hidden;
+    }
+    .cat-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      user-select: none;
+    }
+    .cat-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--parchment);
+      letter-spacing: 0.01em;
+    }
+    .cat-collapse-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      width: 22px;
+      height: 22px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .cat-collapse-btn:hover { color: var(--text); border-color: var(--border-hi); }
+    .cat-panel.is-collapsed .cat-body { display: none; }
+
+    .cat-body {
+      padding: 10px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .cat-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .cat-toggle:hover { border-color: var(--border-hi); background: rgba(255, 255, 255, 0.05); }
+    .cat-toggle:has(input:checked) {
+      border-color: rgba(154, 126, 59, 0.7);
+      background: rgba(154, 126, 59, 0.14);
+    }
+    .cat-left { display: inline-flex; align-items: center; gap: 7px; }
+    .cat-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .cat-count { font-size: 10px; color: var(--muted); }
+    .cat-toggle input { accent-color: var(--brass); cursor: pointer; }
+
+    .cat-custom-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .cat-input {
+      flex: 1;
+      min-width: 0;
+      background: #0A0B0D;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 5px 8px;
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      outline: none;
+    }
+    .cat-input:focus { border-color: var(--brass); }
+
+    .cat-btn {
+      background: var(--brass);
+      color: #0A0B0D;
+      border: none;
+      border-radius: 5px;
+      padding: 5px 10px;
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .cat-btn:hover { background: var(--brass-hi); }
+    .cat-btn-ghost {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-weight: 500;
+    }
+    .cat-btn-ghost:hover { border-color: var(--brass); color: var(--parchment); }
+
+    .cat-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+    .cds-link {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--parchment);
+      text-decoration: none;
+    }
+    .cds-link:hover { text-decoration: underline; }
+
+    .cat-status {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--muted);
+      min-height: 14px;
+    }
+
+    /* Sky Orientation Compass Rose (78x78) */
+    .sky-compass {
+      position: fixed;
+      top: 90px;
+      left: 12px;
+      z-index: 42;
+      width: 78px;
+      height: 78px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      background: rgba(10, 11, 13, 0.78);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+      pointer-events: none;
+    }
+
+    /* FoV Offset & Rotation Controls */
+    .sec-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 4px 0;
+    }
+    .sec-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--parchment);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .step-row {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+    }
+    .step-btn {
+      flex: 1;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 3px 0;
+      cursor: pointer;
+    }
+    .step-btn:hover { color: var(--text); border-color: var(--border-hi); }
+    .step-btn.active {
+      background: rgba(154, 126, 59, 0.24);
+      border-color: rgba(154, 126, 59, 0.75);
+      color: var(--parchment);
+      font-weight: 700;
+    }
+    .dpad-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      width: 132px;
+      margin: 2px auto;
+    }
+    .dpad-btn {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      height: 28px;
+      cursor: pointer;
+    }
+    .dpad-btn:hover { border-color: var(--brass); color: var(--parchment); background: rgba(154, 126, 59, 0.16); }
+    .dpad-center { font-size: 9.5px; color: var(--muted); }
+    .offset-readout {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--parchment);
+      text-align: center;
+    }
+    .fov-center-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 6px;
+      background: #0A0B0D;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--text);
+    }
+    .pa-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pa-row input[type="range"] {
+      flex: 1;
+      accent-color: var(--brass);
+      cursor: pointer;
+    }
+    .pa-num {
+      width: 52px;
+      background: #0A0B0D;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 3px 5px;
+      color: var(--parchment);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      text-align: right;
+    }
+
+    /* Theme Aladin Lite v3 Controls & Bottom Measurement Table */
+    .aladin-location,
+    .aladin-location-text,
+    .aladin-cooFrame,
+    .aladin-projection-control,
+    .aladin-layers-control,
+    .aladin-zoom-control,
+    .aladin-btn,
+    .aladin-box,
+    .aladin-fov {
+      background: rgba(10, 11, 13, 0.80) !important;
+      backdrop-filter: blur(8px) !important;
+      border: 1px solid rgba(255, 255, 255, 0.11) !important;
+      border-radius: 6px !important;
+      color: #ECECE8 !important;
+    }
+    .aladin-location-text,
+    .aladin-location span,
+    .aladin-fov {
+      color: #D2CF9A !important;
+      font-family: var(--font-mono) !important;
+    }
+    .aladin-measurement-div {
+      background: rgba(10, 11, 13, 0.94) !important;
+      color: #ECECE8 !important;
+      border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
+      font-family: var(--font-mono) !important;
+      font-size: 11px !important;
+      z-index: 60 !important;
+    }
+    .aladin-measurement-div table th {
+      color: #D2CF9A !important;
+      background: #121417 !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="aladinFull"></div>
+
+  <!-- Sky Orientation Compass Rose (78x78, rotates dynamically with map) -->
+  <div class="sky-compass" title="Sky Orientation (rotates with map)">
+    <svg viewBox="0 0 76 76" width="72" height="72" aria-hidden="true">
+      <circle cx="38" cy="38" r="34" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+      <g id="compassNeedles">
+        <line x1="38" y1="38" x2="38" y2="17" stroke="#9A7E3B" stroke-width="2" stroke-linecap="round"/>
+        <polygon points="38,13 34.5,20 41.5,20" fill="#9A7E3B"/>
+        <line x1="38" y1="38" x2="17" y2="38" stroke="#D2CF9A" stroke-width="1.8" stroke-linecap="round"/>
+        <polygon points="13,38 20,34.5 20,41.5" fill="#D2CF9A"/>
+        <line x1="38" y1="38" x2="38" y2="55" stroke="rgba(255,255,255,0.22)" stroke-width="1.2"/>
+        <line x1="38" y1="38" x2="55" y2="38" stroke="rgba(255,255,255,0.22)" stroke-width="1.2"/>
+      </g>
+      <text id="lblCompassN" x="38" y="10" text-anchor="middle" dominant-baseline="central" fill="#D2CF9A" font-size="9.5" font-weight="700" font-family="Space Grotesk, sans-serif">N</text>
+      <text id="lblCompassE" x="8" y="38" text-anchor="middle" dominant-baseline="central" fill="#D2CF9A" font-size="9.5" font-weight="700" font-family="Space Grotesk, sans-serif">E</text>
+      <text id="lblCompassS" x="38" y="66" text-anchor="middle" dominant-baseline="central" fill="#9ca3af" font-size="8.5" font-weight="600" font-family="Space Grotesk, sans-serif">S</text>
+      <text id="lblCompassW" x="68" y="38" text-anchor="middle" dominant-baseline="central" fill="#9ca3af" font-size="8.5" font-weight="600" font-family="Space Grotesk, sans-serif">W</text>
+    </svg>
+  </div>
+
+  <!-- Top Center Target & Instrument HUD -->
+  <div class="hud-top-left">
+    <span class="hud-target" id="hudTargetName">Target</span>
+    <span class="hud-sep">·</span>
+    <span class="hud-meta" id="hudInstMeta">ADFOSC (13.6' × 13.6', PA 0°)</span>
+    <span class="hud-flip-badge" id="hudFlipBadge" hidden>Flip: X</span>
+    <label class="hud-slit-toggle" id="slitToggleWrap" title="Toggle Spectroscopic Slit">
+      <input type="checkbox" id="chkSlit">
+      <span>Slit</span>
+    </label>
+    <label class="hud-ch-wrap" title="Sky-pinned Crosshair Radius (arcsec, 0 = off)">
+      <span>R(")</span>
+      <input type="number" class="hud-ch-input" id="crosshairRadiusInput" value="15" min="0" max="3600" step="1">
+    </label>
+  </div>
+
+  <!-- Floating Collapsible Catalogs Panel -->
+  <aside class="cat-panel" id="catPanel">
+    <div class="cat-head" id="catHead">
+      <span class="cat-title">Catalogs</span>
+      <button type="button" class="cat-collapse-btn" id="btnCatCollapse" title="Collapse / Expand">–</button>
+    </div>
+    <div class="cat-body">
+      <label class="cat-toggle">
+        <span class="cat-left"><input type="checkbox" id="chk2mass"><span class="cat-dot" style="background:#e05252;"></span><span>2MASS (II/246/out)</span></span>
+        <span class="cat-count" id="cnt2mass"></span>
+      </label>
+      <label class="cat-toggle">
+        <span class="cat-left"><input type="checkbox" id="chkGaia"><span class="cat-dot" style="background:#D2CF9A;"></span><span>Gaia DR3 (I/355)</span></span>
+        <span class="cat-count" id="cntGaia"></span>
+      </label>
+      <label class="cat-toggle">
+        <span class="cat-left"><input type="checkbox" id="chkSimbad"><span class="cat-dot" style="background:#6EA873;"></span><span>SIMBAD</span></span>
+        <span class="cat-count" id="cntSimbad"></span>
+      </label>
+
+      <div class="cat-custom-row">
+        <input type="text" class="cat-input" id="customVizierInput" placeholder="VizieR ID (e.g. II/349/ps1)">
+        <button type="button" class="cat-btn" id="btnAddCustom">Add</button>
+      </div>
+
+      <div class="cat-status" id="catStatus">Click any star marker for magnitudes.</div>
+
+      <div class="sec-divider"></div>
+      <div class="sec-label"><span>FoV Offset</span><span class="offset-readout" id="offsetReadout">ΔE 0" · ΔN 0"</span></div>
+      <div class="pa-row">
+        <span style="font-size:10.5px;color:var(--muted);font-family:var(--font-mono);">Step (")</span>
+        <input type="number" class="cat-input" id="offsetStepInput" value="10" min="1" step="1" style="text-align:right;">
+      </div>
+      <div class="dpad-grid">
+        <span></span>
+        <button type="button" class="dpad-btn" id="btnNudgeN" title="Shift FoV North (+Dec)">N</button>
+        <span></span>
+        <button type="button" class="dpad-btn" id="btnNudgeE" title="Shift FoV East (+RA)">E</button>
+        <button type="button" class="dpad-btn dpad-center" id="btnNudgeReset" title="Reset FoV offset to 0, 0">0,0</button>
+        <button type="button" class="dpad-btn" id="btnNudgeW" title="Shift FoV West (-RA)">W</button>
+        <span></span>
+        <button type="button" class="dpad-btn" id="btnNudgeS" title="Shift FoV South (-Dec)">S</button>
+        <span></span>
+      </div>
+      <div class="fov-center-row">
+        <span id="fovCenterCoords">--</span>
+        <button type="button" class="cat-btn cat-btn-ghost" id="btnCopyFovCenter" style="padding:2px 6px;font-size:9.5px;">Copy</button>
+      </div>
+      <div class="pa-row">
+        <span style="font-size:10.5px;color:var(--muted);font-family:var(--font-mono);white-space:nowrap;">FoV PA°</span>
+        <input type="range" id="fovPaSlider" min="0" max="360" step="1" value="0">
+        <input type="number" class="pa-num" id="fovPaInput" min="0" max="360" step="1" value="0">
+        <button type="button" class="step-btn" id="btnFovPaReset" style="flex:0 0 auto;padding:3px 6px;" title="Reset FoV PA to 0°">0°</button>
+      </div>
+
+      <div class="sec-divider"></div>
+      <div class="sec-label"><span>Map Rotation</span><span class="offset-readout" id="mapRotReadout">0°</span></div>
+      <div class="pa-row">
+        <input type="range" id="mapRotSlider" min="0" max="360" step="1" value="0">
+        <input type="number" class="pa-num" id="mapRotInput" min="0" max="360" step="1" value="0">
+      </div>
+      <div class="step-row">
+        <button type="button" class="step-btn" id="btnRotNorthUp">N Up (0°)</button>
+        <button type="button" class="step-btn" id="btnRotAlignFov">Align FoV</button>
+      </div>
+      <div class="step-row">
+        <button type="button" class="step-btn" id="btnFlipX" title="Mirror horizontally (Flip X)">Flip X</button>
+        <button type="button" class="step-btn" id="btnFlipY" title="Mirror vertically (Flip Y)">Flip Y</button>
+        <button type="button" class="step-btn" id="btnFlipXY" title="Mirror both X and Y">Flip XY</button>
+      </div>
+
+      <div class="cat-footer">
+        <button type="button" class="cat-btn cat-btn-ghost" id="btnRefreshView">↻ Refresh view</button>
+        <a class="cds-link" id="cdsAladinLink" href="https://aladin.cds.unistra.fr/AladinLite/" target="_blank" rel="noopener noreferrer">CDS Aladin ↗</a>
+      </div>
+    </div>
+  </aside>
+
+  <script>
+    (function () {
+      const qs = new URLSearchParams(window.location.search);
+      const ra = parseFloat(qs.get("ra")) || 50.41542;
+      const dec = parseFloat(qs.get("dec")) || 16.86750;
+      const name = qs.get("name") || "SN2006aj";
+      const inst = (qs.get("inst") || "").trim() || "Custom";
+      const fovW = parseFloat(qs.get("fovW")) || 13.6;
+      const fovH = parseFloat(qs.get("fovH")) || 13.6;
+      let pa = parseFloat(qs.get("pa")) || 0;
+      let offsetE = parseFloat(qs.get("offE")) || 0;
+      let offsetN = parseFloat(qs.get("offN")) || 0;
+      let showSlit = qs.get("slit") === "1";
+      const slitLen = parseFloat(qs.get("slitLen")) || (inst === "ADFOSC" ? 8.0 : inst === "TANSPEC" ? 1.0 : 0);
+      let crosshairArcsec = qs.has("crosshair") ? Math.max(0, parseFloat(qs.get("crosshair")) || 0) : 15;
+      const survey = qs.get("survey") || "P/DSS2/color";
+
+      const fmtFov = (v) => (v < 1 ? `${Number((v * 60).toFixed(1))}"` : `${Number(v.toFixed(2))}'`);
+      const fmtHms = (deg) => {
+        const h = (((deg % 360) + 360) % 360) / 15.0;
+        const hh = Math.floor(h), m = (h - hh) * 60, mm = Math.floor(m), ss = (m - mm) * 60;
+        return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${ss.toFixed(2).padStart(5, "0")}`;
+      };
+      const fmtDms = (deg) => {
+        const sign = deg < 0 ? "-" : "+";
+        const a = Math.abs(deg), dd = Math.floor(a), m = (a - dd) * 60, mm = Math.floor(m), ss = (m - mm) * 60;
+        return `${sign}${String(dd).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${ss.toFixed(1).padStart(4, "0")}`;
+      };
+      const getFovCenter = () => {
+        const decFov = dec + offsetN / 3600.0;
+        const raFov = ra + (offsetE / 3600.0) / Math.max(1e-6, Math.cos(decFov * Math.PI / 180));
+        return { raFov, decFov };
+      };
+      const syncHudAndUrl = () => {
+        document.getElementById("hudInstMeta").textContent = `${inst} (${fmtFov(fovW)} × ${fmtFov(fovH)}, PA ${pa}°)`;
+        document.getElementById("offsetReadout").textContent = `ΔE ${offsetE >= 0 ? "+" : ""}${offsetE}" · ΔN ${offsetN >= 0 ? "+" : ""}${offsetN}"`;
+        const { raFov, decFov } = getFovCenter();
+        document.getElementById("fovCenterCoords").textContent = `${fmtHms(raFov)} ${fmtDms(decFov)}`;
+        document.getElementById("fovPaSlider").value = String(Math.round(pa));
+        document.getElementById("fovPaInput").value = String(Math.round(pa));
+        try {
+          qs.set("pa", String(pa));
+          qs.set("offE", String(offsetE));
+          qs.set("offN", String(offsetN));
+          qs.set("crosshair", String(crosshairArcsec));
+          window.history.replaceState(null, "", `${window.location.pathname}?${qs.toString()}`);
+        } catch (e) {}
+      };
+
+      document.title = `${name} · ${inst} — Devasthal Aladin`;
+      document.getElementById("hudTargetName").textContent = name;
+      syncHudAndUrl();
+
+      const chkSlit = document.getElementById("chkSlit");
+      chkSlit.checked = showSlit;
+      if (slitLen <= 0) document.getElementById("slitToggleWrap").style.display = "none";
+
+      const chRadiusInput = document.getElementById("crosshairRadiusInput");
+      chRadiusInput.value = String(crosshairArcsec);
+
+      const initFovDeg = Math.max(0.05, (Math.max(fovW, fovH) / 60.0) * 2.2);
+      const updateCdsLink = (cRa, cDec, cFov) => {
+        const u = `https://aladin.cds.unistra.fr/AladinLite/?target=${cRa.toFixed(5)}+${cDec >= 0 ? "+" : ""}${cDec.toFixed(5)}&fov=${cFov.toFixed(4)}&survey=${encodeURIComponent(survey)}`;
+        document.getElementById("cdsAladinLink").href = u;
+      };
+      updateCdsLink(ra, dec, initFovDeg);
+
+      const catPanel = document.getElementById("catPanel");
+      const btnCatCollapse = document.getElementById("btnCatCollapse");
+      document.getElementById("catHead").addEventListener("click", () => {
+        const col = catPanel.classList.toggle("is-collapsed");
+        btnCatCollapse.textContent = col ? "+" : "–";
+      });
+
+      let aladin = null;
+      let fovOverlay = null;
+      const layers = { twoMass: null, gaia: null, simbad: null, custom: [] };
+      const statusEl = document.getElementById("catStatus");
+
+      function drawFovOverlay() {
+        if (!aladin) return;
+        if (fovOverlay) {
+          try { aladin.removeOverlay(fovOverlay); } catch (e) {}
+        }
+        const RAD = Math.PI / 180;
+        const { raFov, decFov } = getFovCenter();
+        const halfW = (fovW / 60.0) / 2.0;
+        const halfH = (fovH / 60.0) / 2.0;
+        const paRad = pa * RAD;
+        const cosDecFov = Math.max(1e-6, Math.cos(decFov * RAD));
+        const cosDecTgt = Math.max(1e-6, Math.cos(dec * RAD));
+        // Standard astronomical PA (degrees East of North): North (+dy) rotates toward East (+RA)
+        const rot = (dx, dy) => ({
+          dRa: (dx * Math.cos(paRad) + dy * Math.sin(paRad)) / cosDecFov,
+          dDec: -dx * Math.sin(paRad) + dy * Math.cos(paRad)
+        });
+        const c1 = rot(-halfW, -halfH), c2 = rot(halfW, -halfH), c3 = rot(halfW, halfH), c4 = rot(-halfW, halfH);
+        const poly = [
+          [raFov + c1.dRa, decFov + c1.dDec],
+          [raFov + c2.dRa, decFov + c2.dDec],
+          [raFov + c3.dRa, decFov + c3.dDec],
+          [raFov + c4.dRa, decFov + c4.dDec],
+          [raFov + c1.dRa, decFov + c1.dDec]
+        ];
+        fovOverlay = A.graphicOverlay({ color: "#D2CF9A", lineWidth: 2 });
+        aladin.addOverlay(fovOverlay);
+        fovOverlay.add(A.polygon(poly, { color: "#D2CF9A", lineWidth: 2, fillColor: "rgba(154, 126, 59, 0.08)" }));
+
+        if (showSlit && slitLen > 0) {
+          const halfL = (slitLen / 60.0) / 2.0;
+          const s1 = rot(0, -halfL), s2 = rot(0, halfL);
+          fovOverlay.add(A.polyline([
+            [raFov + s1.dRa, decFov + s1.dDec],
+            [raFov + s2.dRa, decFov + s2.dDec]
+          ], { color: "#9A7E3B", lineWidth: 3 }));
+        }
+
+        // Sky-pinned target crosshair stays FIXED on original target (ra, dec)
+        if (crosshairArcsec > 0) {
+          const rDeg = crosshairArcsec / 3600.0;
+          const inner = rDeg * 0.45;
+          const outer = rDeg * 1.45;
+          const chColor = "#f07178";
+          fovOverlay.add(A.circle(ra, dec, rDeg, { color: chColor, lineWidth: 1.8 }));
+          fovOverlay.add(A.polyline([[ra, dec + inner], [ra, dec + outer]], { color: chColor, lineWidth: 1.8 }));
+          fovOverlay.add(A.polyline([[ra, dec - inner], [ra, dec - outer]], { color: chColor, lineWidth: 1.8 }));
+          fovOverlay.add(A.polyline([[ra + inner / cosDecTgt, dec], [ra + outer / cosDecTgt, dec]], { color: chColor, lineWidth: 1.8 }));
+          fovOverlay.add(A.polyline([[ra - inner / cosDecTgt, dec], [ra - outer / cosDecTgt, dec]], { color: chColor, lineWidth: 1.8 }));
+        }
+      }
+
+      function getCurrentQueryCone() {
+        if (!aladin) return { targetStr: `${ra} ${dec}`, radiusDeg: Math.max(0.08, initFovDeg * 0.6) };
+        const radec = aladin.getRaDec();
+        const fovArr = aladin.getFov();
+        const cRa = Array.isArray(radec) ? radec[0] : ra;
+        const cDec = Array.isArray(radec) ? radec[1] : dec;
+        const cFov = Array.isArray(fovArr) ? Math.max(fovArr[0], fovArr[1]) : initFovDeg;
+        updateCdsLink(cRa, cDec, cFov);
+        return {
+          targetStr: `${cRa.toFixed(6)} ${cDec.toFixed(6)}`,
+          radiusDeg: Math.min(2.0, Math.max(0.05, cFov * 0.55))
+        };
+      }
+
+      function loadVizierLayer(key, catId, label, color, countElId) {
+        if (!aladin) return;
+        if (layers[key]) {
+          try { aladin.removeLayer(layers[key]); } catch (e) {}
+          layers[key] = null;
+        }
+        const { targetStr, radiusDeg } = getCurrentQueryCone();
+        const url = `https://vizier.cfa.harvard.edu/viz-bin/votable?-source=${encodeURIComponent(catId)}&-c=${encodeURIComponent(targetStr)}&-c.rd=${radiusDeg.toFixed(5)}&-out.max=300`;
+        statusEl.textContent = `Querying ${label}…`;
+        const cat = A.catalogFromURL(url, {
+          name: `VizieR: ${label}`,
+          sourceSize: 8,
+          color,
+          onClick: "showTable"
+        }, (loaded) => {
+          layers[key] = loaded;
+          const n = loaded && loaded.sources ? loaded.sources.length : 0;
+          if (countElId) document.getElementById(countElId).textContent = `${n}`;
+          statusEl.textContent = `${label}: ${n} sources loaded`;
+        });
+        if (cat) {
+          aladin.addCatalog(cat);
+          layers[key] = cat;
+        }
+      }
+
+      function loadSimbadLayer() {
+        if (!aladin) return;
+        if (layers.simbad) {
+          try { aladin.removeLayer(layers.simbad); } catch (e) {}
+          layers.simbad = null;
+        }
+        const { targetStr, radiusDeg } = getCurrentQueryCone();
+        statusEl.textContent = "Querying SIMBAD…";
+        const cat = A.catalogFromSimbad(targetStr, radiusDeg, {
+          name: "SIMBAD",
+          sourceSize: 8,
+          color: "#6EA873",
+          onClick: "showTable"
+        }, (loaded) => {
+          layers.simbad = loaded;
+          const n = loaded && loaded.sources ? loaded.sources.length : 0;
+          document.getElementById("cntSimbad").textContent = `${n}`;
+          statusEl.textContent = `SIMBAD: ${n} objects loaded`;
+        });
+        if (cat) {
+          aladin.addCatalog(cat);
+          layers.simbad = cat;
+        }
+      }
+
+      function removeLayerKey(key, countElId) {
+        if (layers[key] && aladin) {
+          try { aladin.removeLayer(layers[key]); } catch (e) {}
+        }
+        layers[key] = null;
+        if (countElId) document.getElementById(countElId).textContent = "";
+      }
+
+      let flipX = false;
+      let flipY = false;
+      let lastNorthAngleDeg = 0;
+
+      function updateCompassOrientation(fallbackDeg = null) {
+        let northAngleDeg = fallbackDeg !== null ? fallbackDeg : lastNorthAngleDeg;
+        if (aladin && typeof aladin.world2pix === "function") {
+          try {
+            const c = aladin.getRaDec();
+            const p0 = aladin.world2pix(c[0], c[1]);
+            const pN = aladin.world2pix(c[0], Math.min(89.9, c[1] + 0.015));
+            if (p0 && pN && Number.isFinite(p0[0]) && Number.isFinite(pN[0])) {
+              northAngleDeg = Math.atan2(pN[0] - p0[0], -(pN[1] - p0[1])) * 180 / Math.PI;
+            }
+          } catch (e) {}
+        }
+        lastNorthAngleDeg = northAngleDeg;
+        const sx = flipX ? -1 : 1;
+        const sy = flipY ? -1 : 1;
+        const needles = document.getElementById("compassNeedles");
+        if (needles) {
+          needles.setAttribute("transform", `translate(38 38) scale(${sx} ${sy}) rotate(${northAngleDeg.toFixed(1)}) translate(-38 -38)`);
+        }
+        // Position N/E/S/W labels upright & unmirrored around radius 29 from (38, 38)
+        const rad = northAngleDeg * Math.PI / 180;
+        const place = (id, a) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          const ux = Math.sin(a) * sx;
+          const uy = -Math.cos(a) * sy;
+          el.setAttribute("x", (38 + 29 * ux).toFixed(1));
+          el.setAttribute("y", (38 + 29 * uy).toFixed(1));
+        };
+        place("lblCompassN", rad);
+        place("lblCompassE", rad - Math.PI / 2);
+        place("lblCompassS", rad + Math.PI);
+        place("lblCompassW", rad + Math.PI / 2);
+      }
+
+      function applyFlipState() {
+        const root = document.getElementById("aladinFull");
+        root.classList.toggle("flip-x", flipX);
+        root.classList.toggle("flip-y", flipY);
+        document.getElementById("btnFlipX").classList.toggle("active", flipX && !flipY);
+        document.getElementById("btnFlipY").classList.toggle("active", flipY && !flipX);
+        document.getElementById("btnFlipXY").classList.toggle("active", flipX && flipY);
+        const badge = document.getElementById("hudFlipBadge");
+        if (flipX || flipY) {
+          badge.hidden = false;
+          badge.textContent = `Flip: ${flipX && flipY ? "XY" : flipX ? "X" : "Y"}`;
+        } else {
+          badge.hidden = true;
+        }
+        updateCompassOrientation();
+      }
+
+      function applyMapRotation(deg) {
+        const norm = ((parseFloat(deg) || 0) % 360 + 360) % 360;
+        document.getElementById("mapRotSlider").value = String(Math.round(norm));
+        document.getElementById("mapRotInput").value = String(Math.round(norm));
+        document.getElementById("mapRotReadout").textContent = `${Math.round(norm)}°`;
+        if (aladin && typeof aladin.setRotation === "function") {
+          aladin.setRotation(norm);
+        }
+        requestAnimationFrame(() => updateCompassOrientation(-norm));
+      }
+
+      A.init.then(() => {
+        aladin = A.aladin("#aladinFull", {
+          survey,
+          fov: initFovDeg,
+          target: `${ra} ${dec}`,
+          reticleColor: "#D2CF9A",
+          showReticle: true,
+          showLayersControl: true,
+          showZoomControl: true,
+          showFullscreenControl: false
+        });
+        window.__aladinFull = aladin;
+        window.__aladinLayers = layers;
+        drawFovOverlay();
+        updateCompassOrientation(0);
+      });
+
+      document.getElementById("mapRotSlider").addEventListener("input", (e) => applyMapRotation(e.target.value));
+      document.getElementById("mapRotInput").addEventListener("input", (e) => applyMapRotation(e.target.value));
+      document.getElementById("btnRotNorthUp").addEventListener("click", () => {
+        flipX = false;
+        flipY = false;
+        applyFlipState();
+        applyMapRotation(0);
+      });
+      document.getElementById("btnRotAlignFov").addEventListener("click", () => applyMapRotation(pa));
+      document.getElementById("btnFlipX").addEventListener("click", () => { flipX = !flipX; applyFlipState(); });
+      document.getElementById("btnFlipY").addEventListener("click", () => { flipY = !flipY; applyFlipState(); });
+      document.getElementById("btnFlipXY").addEventListener("click", () => {
+        const both = !(flipX && flipY);
+        flipX = both;
+        flipY = both;
+        applyFlipState();
+      });
+
+      chkSlit.addEventListener("change", (e) => {
+        showSlit = e.target.checked;
+        drawFovOverlay();
+      });
+
+      chRadiusInput.addEventListener("input", (e) => {
+        const val = parseFloat(e.target.value);
+        crosshairArcsec = Number.isFinite(val) && val >= 0 ? val : 0;
+        syncHudAndUrl();
+        drawFovOverlay();
+      });
+
+      // N/E/S/W D-pad nudges using numeric Step (arcsec)
+      const getStep = () => Math.max(1, parseFloat(document.getElementById("offsetStepInput").value) || 10);
+      const applyOffset = (dE, dN) => {
+        offsetE += dE;
+        offsetN += dN;
+        syncHudAndUrl();
+        drawFovOverlay();
+      };
+      document.getElementById("btnNudgeN").addEventListener("click", () => applyOffset(0, getStep()));
+      document.getElementById("btnNudgeS").addEventListener("click", () => applyOffset(0, -getStep()));
+      document.getElementById("btnNudgeE").addEventListener("click", () => applyOffset(getStep(), 0));
+      document.getElementById("btnNudgeW").addEventListener("click", () => applyOffset(-getStep(), 0));
+      document.getElementById("btnNudgeReset").addEventListener("click", () => {
+        offsetE = 0;
+        offsetN = 0;
+        syncHudAndUrl();
+        drawFovOverlay();
+      });
+
+      document.getElementById("btnCopyFovCenter").addEventListener("click", () => {
+        const txt = document.getElementById("fovCenterCoords").textContent;
+        if (navigator.clipboard && txt) navigator.clipboard.writeText(txt).catch(() => {});
+        const b = document.getElementById("btnCopyFovCenter");
+        b.textContent = "Copied";
+        setTimeout(() => { b.textContent = "Copy"; }, 1200);
+      });
+
+      // Dedicated FoV PA (°) rotation (rotates only FoV box & slit, not sky/compass)
+      const setFovPA = (val) => {
+        pa = ((parseFloat(val) || 0) % 360 + 360) % 360;
+        syncHudAndUrl();
+        drawFovOverlay();
+      };
+      document.getElementById("fovPaSlider").addEventListener("input", (e) => setFovPA(e.target.value));
+      document.getElementById("fovPaInput").addEventListener("input", (e) => setFovPA(e.target.value));
+      document.getElementById("btnFovPaReset").addEventListener("click", () => setFovPA(0));
+
+      document.getElementById("chk2mass").addEventListener("change", (e) => {
+        if (e.target.checked) loadVizierLayer("twoMass", "II/246/out", "2MASS", "#e05252", "cnt2mass");
+        else removeLayerKey("twoMass", "cnt2mass");
+      });
+      document.getElementById("chkGaia").addEventListener("change", (e) => {
+        if (e.target.checked) loadVizierLayer("gaia", "I/355/gaiadr3", "Gaia DR3", "#D2CF9A", "cntGaia");
+        else removeLayerKey("gaia", "cntGaia");
+      });
+      document.getElementById("chkSimbad").addEventListener("change", (e) => {
+        if (e.target.checked) loadSimbadLayer();
+        else removeLayerKey("simbad", "cntSimbad");
+      });
+
+      document.getElementById("btnAddCustom").addEventListener("click", () => {
+        const inp = document.getElementById("customVizierInput");
+        const catId = inp.value.trim();
+        if (!catId || !aladin) return;
+        const { targetStr, radiusDeg } = getCurrentQueryCone();
+        const url = `https://vizier.cfa.harvard.edu/viz-bin/votable?-source=${encodeURIComponent(catId)}&-c=${encodeURIComponent(targetStr)}&-c.rd=${radiusDeg.toFixed(5)}&-out.max=300`;
+        statusEl.textContent = `Querying ${catId}…`;
+        const cat = A.catalogFromURL(url, {
+          name: `VizieR: ${catId}`,
+          sourceSize: 8,
+          color: "#D4A34A",
+          onClick: "showTable"
+        }, (loaded) => {
+          const n = loaded && loaded.sources ? loaded.sources.length : 0;
+          statusEl.textContent = `${catId}: ${n} sources loaded`;
+        });
+        if (cat) {
+          aladin.addCatalog(cat);
+          layers.custom.push({ catId, instance: cat });
+        }
+        inp.value = "";
+      });
+
+      document.getElementById("btnRefreshView").addEventListener("click", () => {
+        if (document.getElementById("chk2mass").checked) loadVizierLayer("twoMass", "II/246/out", "2MASS", "#e05252", "cnt2mass");
+        if (document.getElementById("chkGaia").checked) loadVizierLayer("gaia", "I/355/gaiadr3", "Gaia DR3", "#D2CF9A", "cntGaia");
+        if (document.getElementById("chkSimbad").checked) loadSimbadLayer();
+      });
+    })();
+  </script>
+</body>
+</html>

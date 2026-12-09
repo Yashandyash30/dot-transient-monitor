@@ -1,0 +1,122 @@
+# DOT & DFOT Real-Time GCN Alert & Observability Monitor Configuration
+# Copy to config.yaml and customize observatory coordinates, telescopes, and filters.
+
+observatory:
+  name: "Devasthal Observatory (ARIES)"
+  lat_deg: 29.3609444   # Observatory latitude in decimal degrees (+N)
+  lon_deg: 79.6843333   # Observatory longitude in decimal degrees (+E)
+  height_m: 2450.0      # Elevation in meters
+  timezone: "Asia/Kolkata"
+  twilight_deg: -18.0   # Astronomical twilight (-18 deg); use -12 for nautical
+  grid_step_min: 5      # Time sampling resolution across the night
+
+observability_defaults:
+  min_alt_deg: 30.0           # AM <= 2.0 -> OBSERVABLE
+  marginal_alt_deg: 20.0      # 20.0 - 30.0 deg -> MARGINAL
+  min_duration_min: 30        # Minimum observable window (minutes)
+  moon_sep_warn_deg: 25.0     # Warn if Moon is up and separation < this value
+
+telescopes:
+  DOT_3.6m:
+    display_name: "3.6m DOT"
+    min_alt_deg: 30.0
+    marginal_alt_deg: 20.0
+    max_alt_deg: 86.0         # Soft zenith-keyhole warning (annotate transit pause, never reject)
+    max_dec_deg: null
+    max_ha_hours: null
+    instruments:
+      IMAGER:
+        name: "4K×4K IMAGER"
+        fov_arcmin: 6.5
+        kind: "optical_imaging"
+      ADFOSC:
+        name: "ADFOSC"
+        fov_arcmin: 13.6
+        kind: "optical_imaging_spec"
+      TANSPEC:
+        name: "TANSPEC"
+        fov_arcmin: 1.0
+        kind: "nir_spec_imaging"
+      TIRCAM2:
+        name: "TIRCAM2"
+        fov_arcmin: 1.44
+        kind: "nir_imaging"
+
+  DFOT_1.3m:
+    display_name: "1.3m DFOT"
+    min_alt_deg: 30.0
+    marginal_alt_deg: 20.0
+    max_alt_deg: null         # Equatorial fork: no zenith keyhole
+    max_dec_deg: 75.0         # Northern declination limit
+    max_ha_hours: null        # Optional hour-angle limit (disabled when null)
+    instruments:
+      CCD_2K:
+        name: "2K×2K CCD"
+        fov_arcmin: 18.0
+        kind: "optical_imaging"
+
+gcn:
+  # Live NASA GCN Kafka topics (Fermi GBM degree-scale flight/final notices excluded by default)
+  topics:
+    - "gcn.circulars"
+    - "gcn.notices.einstein_probe.wxt.alert"
+    - "gcn.classic.text.SWIFT_BAT_GRB_POS_ACK"
+    - "gcn.classic.text.SWIFT_XRT_POSITION"
+    - "gcn.classic.text.SWIFT_UVOT_POS"
+    - "gcn.classic.text.FERMI_LAT_POS_INI"
+    - "gcn.classic.text.FERMI_LAT_POS_UPD"
+    - "gcn.classic.text.FERMI_LAT_OFFLINE"
+    - "gcn.notices.svom.voevent.eclairs"
+    - "gcn.notices.svom.voevent.mxt"
+    - "gcn.notices.svom.voevent.vt"
+    - "gcn.notices.chime.frb"
+    - "gcn.notices.dsa110.frb"
+  consumer_group: "dot-alert-monitor-v1"
+  auto_offset_reset: "latest"
+  rest_circular_url: "https://gcn.nasa.gov/circulars/{circular_id}.json"
+
+filters:
+  enabled_categories:
+    EP: true
+    GRB: true
+    FRB: true
+  # Mute Telegram alerts when error radius > max_error_arcmin (reports still generated on web)
+  max_error_arcmin: 25.0
+  # Ignore Kafka replays older than max_alert_age_hours
+  max_alert_age_hours: 72.0
+  patterns:
+    EP:
+      - '\bEP\s?\d{6}[a-z]?\b'
+      - '\bEinstein\s+Probe\b'
+      - '\bEP[-\s]?(?:WXT|FXT)\b'
+    GRB:
+      - '\bGRB\s?\d{6}[A-Z]?\b'
+      - '\bSwift[-\s]?(?:BAT|XRT|UVOT)\b'
+      - '\bSVOM\b'
+      - '\bFermi[-\s]?LAT\b'
+    FRB:
+      - '\bFRB\s?\d{6,8}[A-Z]?\b'
+      - '\bFast\s+Radio\s+Burst\b'
+      - '\bCHIME/FRB\b'
+      - '\bMeerTRAP\b'
+      - '\bDSA-110\b'
+      - '\bASKAP\b.*\bFRB\b'
+
+alerts:
+  notify_statuses:
+    - "OBSERVABLE_NOW"
+    - "OBSERVABLE_TONIGHT"
+  notify_marginal: false
+  attach_plot: true
+  min_error_shrink_fraction: 0.30
+  notify_missing_coords: false
+
+web:
+  host: "127.0.0.1"
+  port: 8765
+  reports_dir: "reports"
+  # Prefer setting PUBLIC_BASE_URL in .env; leave empty to omit web links in Telegram
+  public_base_url: ""
+
+storage:
+  db_path: "state.db"

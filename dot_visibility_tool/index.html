@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3.6m DOT & 1.3m DFOT Devasthal - Object Visibility & Observation Planner</title>
+  
+  <!-- Local & CDN Fallback for Chart.js -->
+  <script src="chart.umd.min.js"></script>
+  <script>
+    if (typeof Chart === "undefined") {
+      document.write('<script src="https://cdn.jsdelivr.net/npm/chart.js"><\/script>');
+    }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Aladin Lite v3 API & Stylesheet -->
+  <link rel="stylesheet" href="https://aladin.cds.unistra.fr/AladinLite/api/v3/latest/aladin.min.css" />
+  <script type="text/javascript" src="https://aladin.cds.unistra.fr/AladinLite/api/v3/latest/aladin.js" charset="utf-8"></script>
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Floating Minimize Button for Maximized / Fullscreen View -->
+  <button class="btn-floating-minimize" id="btnFloatingMinimize" title="Exit Fullscreen / Minimize View (Esc)">
+    <span>⤓ Minimize View / Exit Fullscreen</span>
+    <kbd style="background: rgba(0,0,0,0.3); padding: 1px 5px; border-radius: 3px; font-size: 11px;">Esc</kbd>
+  </button>
+
+  <!-- Top Navigation & Live Telemetry Bar -->
+  <header class="top-navbar">
+    <div class="brand-section">
+      <span class="brand-badge">DOT / DFOT</span>
+      <h1 class="brand-title">Devasthal Visibility Planner</h1>
+      <span class="info-tooltip" title="ARIES, Nainital, India • 3.6m DOT &amp; 1.3m DFOT • Lat: 29° 21' 39&quot; N • Lon: 79° 41' 04&quot; E • Elev: 2450 m">ⓘ</span>
+      <a class="nav-back-link" href="../index.html" title="Back to GCN Alert Reports">← GCN Alerts</a>
+    </div>
+
+    <!-- Live Monospace Clock Strip, Date & Segmented Time Toggle -->
+    <div class="telemetry-bar">
+      <div class="clock-strip" title="Live Devasthal Observatory Clocks">
+        <span class="pulsing-dot"></span>
+        <span class="telemetry-value" id="clockIst">--:--:-- IST</span>
+        <span class="clock-sep">·</span>
+        <span class="telemetry-value clock-muted" id="clockUtc">--:--:-- UT</span>
+        <span class="clock-sep">·</span>
+        <span class="telemetry-label">LST</span>
+        <span class="telemetry-value clock-muted" id="clockLst">--:--:--</span>
+      </div>
+
+      <div class="weather-nav-pill" id="navWeatherPill" title="Live Devasthal Weather (click to open Weather Card)">
+        <span class="wx-item"><span class="wx-lbl">DOT</span><span class="wx-dot wx-unknown" id="navDotDot"></span><span id="navDotVal">--% --m/s</span></span>
+        <span class="clock-sep">|</span>
+        <span class="wx-item"><span class="wx-lbl">DFOT</span><span class="wx-dot wx-unknown" id="navDfotDot"></span><span id="navDfotVal">--% --m/s</span></span>
+      </div>
+
+      <div class="date-control-group">
+        <button class="btn btn-icon" id="btnDatePrev" title="Previous Night">◀</button>
+        <input type="date" id="obsDateInput" class="date-input-compact">
+        <button class="btn btn-sm btn-ghost" id="btnDateToday" title="Tonight">Today</button>
+        <button class="btn btn-icon" id="btnDateNext" title="Next Night">▶</button>
+      </div>
+
+      <div class="segmented-toggle" role="group" aria-label="Time reference">
+        <button class="seg-btn active" id="btnUseLocal">IST</button>
+        <button class="seg-btn" id="btnUseUt">UT</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Grid Layout -->
+  <main class="app-container">
+
+    <!-- Left Column: Target & Instrument Controls -->
+    <aside class="sidebar">
+
+      <!-- Target Specification Card -->
+      <section class="card" id="targetCard">
+        <div class="card-header">
+          <span class="card-title">Target Coordinates</span>
+          <div class="card-actions">
+            <button class="btn btn-sm btn-ghost" id="btnResolveSimbad" title="Resolve object via SIMBAD / SESAME">Resolve SIMBAD</button>
+            <button class="card-icon-btn card-collapse-btn" title="Collapse / Expand">–</button>
+          </div>
+        </div>
+        <div class="card-body">
+          
+          <div class="form-group">
+            <label class="form-label" for="targetPresetSelect">
+              <span>Quick Presets</span>
+              <span class="form-label-hint">Standard & Catalog Stars</span>
+            </label>
+            <select id="targetPresetSelect"></select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="targetNameInput">Target Name / Identifier</label>
+            <input type="text" id="targetNameInput" value="SN2006aj" placeholder="e.g. SN2006aj, GRB 101219A, M31">
+          </div>
+
+          <div class="input-row">
+            <div class="form-group" style="flex: 1;">
+              <label class="form-label" for="targetRaInput">
+                <span>Input RA</span>
+                <span class="form-label-hint">hh mm ss or deg</span>
+              </label>
+              <input type="text" id="targetRaInput" value="03:21:39.7" placeholder="03:21:39.7">
+            </div>
+
+            <div class="form-group" style="flex: 1;">
+              <label class="form-label" for="targetDecInput">
+                <span>Input Dec</span>
+                <span class="form-label-hint">dd mm ss or deg</span>
+              </label>
+              <input type="text" id="targetDecInput" value="+16:52:03" placeholder="+16:52:03">
+            </div>
+          </div>
+
+          <!-- Live Coordinate Parsing Feedback Badge -->
+          <div class="coord-feedback" id="coordFeedback">
+            <span><strong>RA:</strong> 03h 21m 39.70s (50.4154°)</span>
+            <span><strong>Dec:</strong> +16° 52' 03.0" (+16.8675°)</span>
+          </div>
+
+          <div class="input-row" style="margin-top: 4px;">
+            <button class="btn btn-primary btn-sm" id="btnBatchAddCurrent" style="flex: 1;">
+              <span>+ Add to Batch List</span>
+            </button>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- Telescope Limits & Observatory Parameters (Accordion, collapsed by default) -->
+      <section class="card accordion-card is-collapsed" id="limitsCard">
+        <div class="card-header accordion-header">
+          <div class="accordion-title-wrap">
+            <span class="card-title">Telescope Limits</span>
+            <span class="accordion-summary" id="limitsSummary">DOT 3.6m · 30°–86°</span>
+          </div>
+          <button class="card-icon-btn card-collapse-btn" title="Collapse / Expand">+</button>
+        </div>
+        <div class="card-body">
+          <div class="segmented-toggle segmented-full" style="margin-bottom: 4px;">
+            <button class="seg-btn active" id="btnPresetDOT">3.6m DOT (Keyhole 86°)</button>
+            <button class="seg-btn" id="btnPresetDFOT">1.3m DFOT (Dec ≤ 75°)</button>
+          </div>
+          <div class="input-row">
+            <div class="form-group" style="flex: 1;">
+              <label class="form-label" for="upperLimitInput">
+                <span>Upper Limit</span>
+                <span class="form-label-hint">Zenith blind spot</span>
+              </label>
+              <div class="input-row" style="align-items: center;">
+                <input type="number" id="upperLimitInput" value="86.0" step="0.5" min="70" max="90">
+                <span style="font-size: 12px; color: var(--text-muted);">degs</span>
+              </div>
+            </div>
+
+            <div class="form-group" style="flex: 1;">
+              <label class="form-label" for="lowerLimitInput">
+                <span>Lower Limit</span>
+                <span class="form-label-hint">Horizon / AM limit</span>
+              </label>
+              <div class="input-row" style="align-items: center;">
+                <input type="number" id="lowerLimitInput" value="30.0" step="1.0" min="0" max="45">
+                <span style="font-size: 12px; color: var(--text-muted);">degs</span>
+              </div>
+            </div>
+          </div>
+          <div id="telescopeLimitHint" style="font-size: 10px; color: var(--text-muted); line-height: 1.4;">
+            * 3.6m DOT: 30° (AM ≤ 2.0) observable, 20–30° marginal, soft zenith keyhole &gt;86°. Switch to 1.3m DFOT for no zenith keyhole (Dec ≤ +75°).
+          </div>
+        </div>
+      </section>
+
+      <!-- Instrument FOV & Slit Configuration (Accordion, collapsed by default) -->
+      <section class="card accordion-card is-collapsed" id="instrumentCard">
+        <div class="card-header accordion-header">
+          <div class="accordion-title-wrap">
+            <span class="card-title">Instrument &amp; FoV Setup</span>
+            <span class="accordion-summary" id="instSummary">ADFOSC · 13.6' · PA 0°</span>
+          </div>
+          <span id="instTypeLabel" style="display:none;">Optical Imager &amp; Spectrograph</span>
+          <button class="card-icon-btn card-collapse-btn" title="Collapse / Expand">+</button>
+        </div>
+        <div class="card-body">
+          <div class="form-group">
+            <label class="form-label" for="instrumentSelect">Focal Instrument</label>
+            <select id="instrumentSelect">
+              <optgroup label="3.6m DOT">
+                <option value="ADFOSC" selected>DOT: ADFOSC (13.6' × 13.6', Slit 8')</option>
+                <option value="CCD4K">DOT: 4K×4K CCD Imager (6.5' × 6.5')</option>
+                <option value="TANSPEC">DOT: TANSPEC NIR (1' × 1', Slit 60")</option>
+                <option value="TIRCAM2">DOT: TIRCAM2 NIR Imager (1.44' × 1.44' / 86.5")</option>
+                <option value="DOTIFS">DOT: DOTIFS (8.7" × 7.3" IFU)</option>
+              </optgroup>
+              <optgroup label="1.3m DFOT">
+                <option value="DFOT_2K">DFOT: 2K×2K CCD Imager (18.0' × 18.0')</option>
+              </optgroup>
+              <optgroup label="Other">
+                <option value="CUSTOM">Custom / Manual FOV Dimensions</option>
+              </optgroup>
+            </select>
+          </div>
+
+          <div class="input-row">
+            <div class="form-group" style="flex: 1;">
+              <label class="form-label" for="instFovW">Width (arcmin)</label>
+              <input type="number" id="instFovW" value="13.6" step="0.1" min="0.05">
+            </div>
+            <div class="form-group" style="flex: 1;">
+              <label class="form-label" for="instFovH">Height (arcmin)</label>
+              <input type="number" id="instFovH" value="13.6" step="0.1" min="0.05">
+            </div>
+          </div>
+
+          <!-- Slit controls -->
+          <div id="slitControlsContainer">
+            <div class="input-row" id="slitControlsRow">
+              <div class="form-group" style="flex: 1;">
+                <label class="form-label" for="instSlitLen">Slit Length (arcmin)</label>
+                <input type="number" id="instSlitLen" value="8.0" step="0.1" min="0">
+              </div>
+              <div class="form-group" style="flex: 1;">
+                <label class="form-label" for="instSlitWidth">Slit Width (arcsec)</label>
+                <input type="number" id="instSlitWidth" value="1.2" step="0.1" min="0">
+              </div>
+            </div>
+            <div style="margin-top: 4px;">
+              <label style="font-size: 11px; color: var(--accent-amber); cursor: pointer; display: flex; align-items: center; gap: 6px;">
+                <input type="checkbox" id="instShowSlitToggle">
+                <span>Show Spectroscopic Slit (Yellow Line)</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Position Angle Rotation -->
+          <div class="form-group">
+            <label class="form-label" for="instPA">
+              <span>Position Angle (PA)</span>
+              <span class="form-label-hint" id="instPADisplay">0°</span>
+            </label>
+            <input type="range" id="instPA" min="0" max="360" value="0" step="1">
+          </div>
+
+          <!-- FoV Pointing Offset (arcsec Step + N/E/S/W D-pad) -->
+          <div class="inst-offset-block">
+            <div class="form-label">
+              <span>FoV Offset</span>
+              <span class="form-label-hint" id="instOffsetReadout">ΔE 0" · ΔN 0"</span>
+            </div>
+            <div class="inst-offset-step-row">
+              <label for="instOffsetStep" class="form-label-hint">Step (arcsec)</label>
+              <input type="number" id="instOffsetStep" value="10" min="1" step="1" style="width: 78px; padding: 4px 7px; font-size: 11.5px; text-align: right;">
+            </div>
+            <div class="inst-dpad-grid">
+              <span></span>
+              <button type="button" class="inst-dpad-btn" id="btnInstNudgeN" title="Shift FoV North (+Dec)">N</button>
+              <span></span>
+              <button type="button" class="inst-dpad-btn" id="btnInstNudgeE" title="Shift FoV East (+RA)">E</button>
+              <button type="button" class="inst-dpad-btn inst-dpad-center" id="btnInstNudgeReset" title="Reset FoV offset to 0, 0">0,0</button>
+              <button type="button" class="inst-dpad-btn" id="btnInstNudgeW" title="Shift FoV West (-RA)">W</button>
+              <span></span>
+              <button type="button" class="inst-dpad-btn" id="btnInstNudgeS" title="Shift FoV South (-Dec)">S</button>
+              <span></span>
+            </div>
+          </div>
+
+          <!-- Sky-Pinned Target Crosshair -->
+          <div style="border-top: 1px solid var(--border); padding-top: 10px; margin-top: 2px; display: flex; flex-direction: column; gap: 8px;">
+            <label style="font-size: 11px; color: var(--accent-red); cursor: pointer; display: flex; align-items: center; gap: 6px; font-weight: 500;">
+              <input type="checkbox" id="instShowCrosshair" checked>
+              <span>Target Crosshair (Pinned to Sky Coords)</span>
+            </label>
+            <div class="form-group">
+              <label class="form-label" for="instCrosshairRadius">
+                <span>Crosshair Radius (arcsec)</span>
+                <span class="form-label-hint" id="instCrosshairHint">0.25'</span>
+              </label>
+              <input type="number" id="instCrosshairRadius" value="15" step="1" min="1" max="3600">
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live Weather & All-Sky Camera (Expanded by default to balance sidebar) -->
+      <section class="card accordion-card" id="weatherCard">
+        <div class="card-header accordion-header">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <span class="card-title">Live Weather &amp; All-Sky</span>
+            <span class="accordion-summary" id="weatherSummary">Loading…</span>
+          </div>
+          <button class="card-icon-btn card-collapse-btn" title="Collapse / Expand">–</button>
+        </div>
+        <div class="card-body">
+          <div class="wx-station-grid">
+            <div class="wx-station" id="wxDotBox">
+              <div class="wx-st-head">
+                <span class="wx-st-title">3.6m DOT DWS <a class="wx-ext-link" href="http://117.240.206.212:4444/" target="_blank" rel="noopener noreferrer" title="Open DOT Weather Station">↗</a></span>
+                <span class="wx-status-pill wx-unknown" id="wxDotBadge">--</span>
+              </div>
+              <div class="wx-metrics" id="wxDotMetrics">Fetching DOT weather…</div>
+            </div>
+            <div class="wx-station" id="wxDfotBox">
+              <div class="wx-st-head">
+                <span class="wx-st-title">1.3m DFOT WeeWX <a class="wx-ext-link" href="http://172.20.2.44/weewx/ws.php" target="_blank" rel="noopener noreferrer" title="Open DFOT Weather Station">↗</a></span>
+                <span class="wx-status-pill wx-unknown" id="wxDfotBadge">--</span>
+              </div>
+              <div class="wx-metrics" id="wxDfotMetrics">Fetching DFOT weather…</div>
+            </div>
+          </div>
+          <div class="wx-allsky-wrap">
+            <div class="wx-st-head" style="margin-bottom:6px;">
+              <span id="wxAllskyTitle">3.6m DOT All-Sky Camera</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <div class="wx-cam-toggle" id="wxCamToggleSidebar" hidden>
+                  <button type="button" class="wx-cam-btn active" data-cam="dot">DOT</button>
+                  <button type="button" class="wx-cam-btn" data-cam="dfot">DFOT</button>
+                </div>
+                <span class="wx-meta-muted" id="wxUpdatedAt">--</span>
+              </div>
+            </div>
+            <button type="button" class="wx-allsky-btn" id="btnOpenAllsky" title="Click to enlarge All-Sky Camera">
+              <img id="wxAllskyThumb" src="/api/allsky?station=dot" alt="3.6m DOT All-Sky Camera" loading="lazy">
+            </button>
+          </div>
+        </div>
+      </section>
+
+    </aside>
+
+    <!-- Right Column: Visualizations & Batch Manager -->
+    <main class="content-area">
+
+      <!-- Quick Observability Metric Cards -->
+      <section class="summary-grid">
+        <div class="summary-card">
+          <span class="summary-label">Culmination (Transit)</span>
+          <span class="summary-val" id="sumCulminationTime">--:-- IST</span>
+          <span class="summary-sub" id="sumMaxAlt">Max Alt: --°</span>
+        </div>
+        <div class="summary-card">
+          <span class="summary-label">Dark Window (Observable)</span>
+          <span class="summary-val" id="sumDarkHours">-- hrs</span>
+          <span class="summary-sub">Sun &lt; -18°, In Limits</span>
+        </div>
+        <div class="summary-card">
+          <span class="summary-label">Sunset / Sunrise (DOT)</span>
+          <span class="summary-val" id="sumSunTimes">--:-- / --:--</span>
+          <span class="summary-sub">Red lines on plot</span>
+        </div>
+        <div class="summary-card">
+          <span class="summary-label">Moon Illumination</span>
+          <span class="summary-val" id="sumMoonPhase">--%</span>
+          <span class="summary-sub" id="sumMoonDist">Separation: --°</span>
+        </div>
+      </section>
+
+      <!-- Main Visibility & Air Mass Plot Card -->
+      <section class="card" id="elevationCard">
+        <div class="card-header">
+          <span class="card-title">Target Elevation &amp; Air Mass vs Time</span>
+          <div class="card-actions">
+            <label class="inline-check">
+              <input type="checkbox" id="plotBatchOverlayToggle">
+              <span>Overlay Batch</span>
+            </label>
+            <button class="card-icon-btn card-collapse-btn" title="Collapse / Expand">–</button>
+            <button class="card-icon-btn card-maximize-btn" data-card="elevationCard" title="Maximize / Full View">⤢</button>
+          </div>
+        </div>
+        <div class="card-body" style="padding: 10px;">
+          <!-- Primary Elevation Chart -->
+          <div class="chart-container-box">
+            <canvas id="elevationChartCanvas"></canvas>
+          </div>
+
+          <!-- Moon Angular Separation Synchronized Sub-Chart (Docked) -->
+          <div class="subchart-container-box" style="margin-top: 4px;">
+            <canvas id="moonChartCanvas"></canvas>
+          </div>
+
+          <!-- Single-Line Compact Legend Bar -->
+          <div class="chart-legend-custom">
+            <span class="legend-badge"><span class="legend-line" style="background: #D2CF9A;"></span>Target</span>
+            <span class="legend-badge"><span class="legend-line" style="background: #8F997A; border-top: 1px dashed #D2CF9A;"></span>Moon</span>
+            <span class="legend-badge"><span class="legend-line" style="background: #D4A34A;"></span>Moon Sep (&lt;30°)</span>
+            <span class="legend-badge"><span class="legend-line" style="background: rgba(154, 126, 59, 0.7);"></span>Day (Sun Up)</span>
+            <span class="legend-badge"><span class="legend-line" style="background: rgba(212, 163, 74, 0.55);"></span>Twilight (-18°)</span>
+            <span class="legend-badge"><span class="legend-line" style="background: #6EA873;"></span>Now</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Dual Side-by-Side: Sky Radar Dome & Instrument FOV / Aladin Survey -->
+      <section class="dual-panel-grid">
+
+        <!-- Panel 1: Sky Radar Dome (Alt-Az Polar Projection) -->
+        <div class="card" id="radarCard">
+          <div class="card-header">
+            <span class="card-title">Sky Radar Dome (Alt-Az)</span>
+            <div class="card-actions">
+              <label class="inline-check">
+                <input type="checkbox" id="radarConstellationToggle" checked>
+                <span>Constellations</span>
+              </label>
+              <select id="radarProjectionSelect" class="select-compact">
+                <option value="telescope" selected>Telescope (E-Right)</option>
+                <option value="astro">Astro (E-Left)</option>
+              </select>
+              <button class="card-icon-btn card-collapse-btn" title="Collapse / Expand">–</button>
+              <button class="card-icon-btn card-maximize-btn" data-card="radarCard" title="Maximize / Full View">⤢</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="radar-box">
+              <canvas id="skyRadarCanvas"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Panel 2: DOT Instrument FOV & Color Survey Overlay (Aladin Lite) -->
+        <div class="card" id="fovCard">
+          <div class="card-header">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span class="card-title">Survey &amp; Instrument FoV</span>
+              <span style="font-size: 11px; font-family: var(--font-mono); color: var(--accent-parchment);" id="instHudFov">13.6' × 13.6'</span>
+            </div>
+            <div class="card-actions">
+              <label class="slit-pill-toggle" title="Toggle Spectroscopic Slit">
+                <input type="checkbox" id="hudShowSlitToggle">
+                <span>Slit</span>
+              </label>
+              <a class="card-icon-btn" id="btnOpenFullAladin" href="aladin.html" target="_blank" rel="noopener noreferrer" title="Open Full Aladin &amp; Catalogs" style="text-decoration:none;">↗</a>
+              <div class="fov-info-wrap" tabindex="0" aria-label="Overlay Legend">
+                <span class="fov-info-icon">ⓘ</span>
+                <div class="fov-info-popover">
+                  <div><span class="pop-dot" style="color:#D2CF9A;">★</span> Gaia DR3</div>
+                  <div><span class="pop-dot" style="color:#6EA873;">■</span> SIMBAD</div>
+                  <div><span class="pop-dot" style="color:#D4A34A;">✦</span> Batch Targets</div>
+                  <div><span class="pop-dot" style="color:#D2CF9A;">□</span> FOV Box</div>
+                </div>
+              </div>
+              <button class="card-icon-btn card-collapse-btn" id="btnCollapseFov" title="Collapse / Expand">–</button>
+              <button class="card-icon-btn card-maximize-btn" id="btnMaximizeFov" data-card="fovCard" title="Maximize / Full View">⤢</button>
+            </div>
+          </div>
+          <div class="card-body" style="padding: 0;">
+            <!-- Aladin Lite Container & Fallback Canvas Simulator -->
+            <div class="fov-box">
+              <div id="aladinLiteContainer"></div>
+              <canvas id="fallbackFovCanvas" class="fov-canvas-fallback" style="display: none;"></canvas>
+              <div class="fov-hud-pill">
+                <strong id="hudInstName">ADFOSC</strong>
+                <span class="clock-sep">·</span>
+                <span>PA <strong id="instHudPA">0°</strong></span>
+              </div>
+              <div class="sky-compass" title="Sky Orientation: North Up, East Left (ICRS)">
+                <svg viewBox="0 0 76 76" width="72" height="72" aria-hidden="true">
+                  <circle cx="38" cy="38" r="34" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+                  <line x1="38" y1="38" x2="38" y2="17" stroke="#9A7E3B" stroke-width="2" stroke-linecap="round"/>
+                  <polygon points="38,13 34.5,20 41.5,20" fill="#9A7E3B"/>
+                  <line x1="38" y1="38" x2="17" y2="38" stroke="#D2CF9A" stroke-width="1.8" stroke-linecap="round"/>
+                  <polygon points="13,38 20,34.5 20,41.5" fill="#D2CF9A"/>
+                  <line x1="38" y1="38" x2="38" y2="55" stroke="rgba(255,255,255,0.22)" stroke-width="1.2"/>
+                  <line x1="38" y1="38" x2="55" y2="38" stroke="rgba(255,255,255,0.22)" stroke-width="1.2"/>
+                  <text x="38" y="10" text-anchor="middle" fill="#D2CF9A" font-size="9.5" font-weight="700" font-family="Space Grotesk, sans-serif">N</text>
+                  <text x="8" y="41.5" text-anchor="middle" fill="#D2CF9A" font-size="9.5" font-weight="700" font-family="Space Grotesk, sans-serif">E</text>
+                  <text x="38" y="68" text-anchor="middle" fill="#9ca3af" font-size="8.5" font-weight="600" font-family="Space Grotesk, sans-serif">S</text>
+                  <text x="67" y="41.5" text-anchor="middle" fill="#9ca3af" font-size="8.5" font-weight="600" font-family="Space Grotesk, sans-serif">W</text>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </section>
+
+    </main>
+
+  </main>
+
+  <!-- Full-Width Batch Target Observation Planner -->
+  <section class="batch-fullwidth">
+    <section class="card" id="batchCard">
+      <div class="card-header">
+        <span class="card-title">Batch Target Observation Planner</span>
+        <div class="card-actions">
+          <button class="btn btn-sm btn-primary" id="btnBatchAddNew">+ Add Target</button>
+          <button class="btn btn-sm btn-ghost" id="btnBatchRefineSimbad" title="Query SIMBAD / Sesame to refine coordinates of all batch targets">Refine via SIMBAD</button>
+          <div class="dropdown-wrap">
+            <button class="btn btn-sm btn-ghost dropdown-trigger" id="batchActionsBtn" type="button">Actions ▾</button>
+            <div class="dropdown-menu dropdown-menu-right" id="batchActionsMenu">
+              <button class="dropdown-item" id="btnBatchImportModal" type="button">Import CSV / Text</button>
+              <button class="dropdown-item" id="btnBatchLoadSample" type="button">Load DOT Sample Targets</button>
+              <button class="dropdown-item" id="btnBatchExportCsv" type="button">Export Plan (CSV)</button>
+              <div class="dropdown-divider"></div>
+              <button class="dropdown-item dropdown-item-danger" id="btnBatchClear" type="button">Clear All Targets</button>
+            </div>
+          </div>
+          <button class="card-icon-btn card-collapse-btn" title="Collapse / Expand">–</button>
+          <button class="card-icon-btn card-maximize-btn" data-card="batchCard" title="Maximize / Full View">⤢</button>
+        </div>
+      </div>
+      <div class="card-body" style="padding: 0;">
+        <div class="batch-table-container">
+          <table class="batch-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Target Name</th>
+                <th>RA (HMS)</th>
+                <th>Dec (DMS)</th>
+                <th>Transit (IST)</th>
+                <th>Max Alt</th>
+                <th>Airmass</th>
+                <th>Dark Hours</th>
+                <th>Moon Dist</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="batchTableBody">
+              <!-- Injected via JavaScript -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </section>
+
+  <footer class="site-footer">
+    ARIES Devasthal Observatory, Nainital, India · 3.6m DOT &amp; 1.3m DFOT · Lat 29°21'39" N · Lon 79°41'04" E · Elev 2450 m
+  </footer>
+
+  <!-- Batch Import Modal Dialog -->
+  <div class="modal-overlay" id="importModal">
+    <div class="modal-dialog">
+      <div class="card-header">
+        <span class="card-title">Import Batch Targets</span>
+        <button class="btn btn-sm" id="btnCloseImportModal">✕</button>
+      </div>
+      <div class="card-body">
+        <p style="font-size: 12px; color: var(--text-secondary);">
+          Paste lines in <code>Name, RA, Dec</code> format. Supports sexagesimal (<code>hh mm ss, dd mm ss</code>) or decimal degrees:
+        </p>
+        <textarea id="batchImportTextarea" rows="8" placeholder="Screenshot Target, 01 47 05.17, +61 15 30.8&#10;Crab Nebula, 05 34 31.94, +22 00 52.2&#10;Andromeda M31, 00 42 44.33, +41 16 07.5&#10;Vega, 18 36 56.34, +38 47 01.3"></textarea>
+        <div class="btn-group" style="justify-content: flex-end; margin-top: 8px;">
+          <button class="btn btn-primary" id="btnDoImport">Parse & Import Targets</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- All-Sky Camera Lightbox Modal -->
+  <div class="wx-lightbox" id="allskyLightbox" hidden>
+    <div class="wx-lightbox-backdrop" id="allskyBackdrop"></div>
+    <div class="wx-lightbox-dialog" role="dialog" aria-modal="true" aria-label="3.6m DOT All-Sky Camera">
+      <div class="wx-lightbox-head">
+        <span id="wxLightboxTitle">3.6m DOT All-Sky Camera (Devasthal)</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <div class="wx-cam-toggle" id="wxCamToggleModal" hidden>
+            <button type="button" class="wx-cam-btn active" data-cam="dot">DOT</button>
+            <button type="button" class="wx-cam-btn" data-cam="dfot">DFOT</button>
+          </div>
+          <button type="button" class="card-icon-btn" id="btnCloseAllsky" title="Close">✕</button>
+        </div>
+      </div>
+      <img id="wxAllskyFull" src="" alt="3.6m DOT All-Sky Camera Full View">
+    </div>
+  </div>
+
+  <!-- Universal Floating Time Scrubber Dock -->
+  <div class="floating-scrubber-dock" id="floatingScrubberDock">
+    <button class="btn btn-sm btn-primary scrubber-ctrl" id="btnPlayPause">Play</button>
+    <input type="range" id="timeScrubber" class="scrubber-ctrl" min="0" max="24" step="0.05" value="20.0">
+    <span class="scrubber-time-val" id="scrubberTimeDisplay">20:00 IST</span>
+    <button class="btn btn-sm btn-ghost scrubber-ctrl" id="btnScrubberNow" title="Current time">Now</button>
+    <button class="btn btn-sm btn-ghost scrubber-ctrl" id="btnScrubberTransit" title="Target transit">Transit</button>
+    <button class="card-icon-btn scrubber-collapse-btn" id="btnToggleScrubberDock" title="Minimize / Expand Time Scrubber">▾</button>
+  </div>
+
+  <!-- Scripts -->
+  <script src="astro.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
