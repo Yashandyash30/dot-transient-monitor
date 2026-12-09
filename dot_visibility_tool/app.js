@@ -899,12 +899,76 @@ function recalculateAll() {
 
 function formatModeHour(localHour) {
   const isLocal = state.timeMode === "IST";
-  const h = isLocal
+  const rawH = isLocal
     ? ((localHour % 24) + 24) % 24
     : ((localHour - DOT_OBSERVATORY.timezone) % 24 + 24) % 24;
-  const hh = String(Math.floor(h)).padStart(2, "0");
-  const mm = String(Math.floor((h % 1) * 60)).padStart(2, "0");
+  const totalMin = Math.round(rawH * 60) % 1440;
+  const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
+  const mm = String(totalMin % 60).padStart(2, "0");
   return { str: `${hh}:${mm}`, tz: isLocal ? "IST" : "UT" };
+}
+
+/**
+ * Extract contiguous observable dark intervals [startLocalHour, endLocalHour]
+ * in midnight-centered night order (12:00 -> 12:00) with linear boundary interpolation.
+ */
+function computeObservableDarkIntervals(tl, lim) {
+  if (!tl || !tl.timeline || tl.timeline.length < 2) return [];
+  if (lim.maxDec !== null && tl.target && tl.target.dec > lim.maxDec) return [];
+
+  // Midnight-centered order: drop duplicate 24:00 endpoint so 12:00..23:55 -> 00:00..11:55 is seamless
+  const base = tl.timeline.slice(0, -1);
+  const half = Math.floor(base.length / 2);
+  const ordered = base.slice(half).concat(base.slice(0, half));
+
+  const margin = (p) => Math.min(-18.0 - p.sunAlt, p.targetAlt - lim.minAlt, lim.maxAlt - p.targetAlt);
+  const nightHour = (p) => (p.localHour < 12 ? p.localHour + 24 : p.localHour);
+
+  const intervals = [];
+  let inWin = false;
+  let startH = null;
+
+  for (let i = 0; i < ordered.length; i++) {
+    const p = ordered[i];
+    const m = margin(p);
+    const h = nightHour(p);
+    const ok = m >= 0;
+
+    if (i === 0) {
+      if (ok) {
+        inWin = true;
+        startH = h;
+      }
+      continue;
+    }
+
+    const prev = ordered[i - 1];
+    const pm = margin(prev);
+    const ph = nightHour(prev);
+    const prevOk = pm >= 0;
+
+    if (!prevOk && ok) {
+      const frac = m === pm ? 0 : (0 - pm) / (m - pm);
+      startH = ph + Math.max(0, Math.min(1, frac)) * (h - ph);
+      inWin = true;
+    } else if (prevOk && !ok && inWin) {
+      const frac = m === pm ? 0 : (0 - pm) / (m - pm);
+      const endH = ph + Math.max(0, Math.min(1, frac)) * (h - ph);
+      if (endH - startH > 1 / 120) {
+        intervals.push([startH, endH]);
+      }
+      inWin = false;
+      startH = null;
+    }
+  }
+
+  if (inWin && startH !== null) {
+    const lastH = nightHour(ordered[ordered.length - 1]);
+    if (lastH - startH > 1 / 120) {
+      intervals.push([startH, lastH]);
+    }
+  }
+  return intervals;
 }
 
 /**
@@ -934,6 +998,21 @@ function updateSummaryCards() {
     lim.maxDec !== null && state.target.dec > lim.maxDec
       ? `0.0 hrs (Dec > +${lim.maxDec}°)`
       : `${tl.darkHoursObservable.toFixed(1)} hrs`;
+
+  const darkWinEl = document.getElementById("sumDarkWindow");
+  if (darkWinEl) {
+    const intervals = computeObservableDarkIntervals(tl, lim);
+    if (intervals.length > 0 && tl.darkHoursObservable > 0) {
+      const tz = state.timeMode === "IST" ? "IST" : "UT";
+      const parts = intervals.map(([sH, eH]) => `${formatModeHour(sH).str}–${formatModeHour(eH).str}`);
+      const winText = `${parts.join(", ")} ${tz}`;
+      darkWinEl.textContent = winText;
+      darkWinEl.title = `${winText} (Sun < -18°, ${lim.minAlt}°–${lim.maxAlt}°)`;
+    } else {
+      darkWinEl.textContent = "No dark window in limits";
+      darkWinEl.title = `No dark window in limits (Sun < -18°, ${lim.minAlt}°–${lim.maxAlt}°)`;
+    }
+  }
   
   // Sunset & Sunrise
   const ss = tl.events.sunset;
