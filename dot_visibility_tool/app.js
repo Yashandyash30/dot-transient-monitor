@@ -11,7 +11,7 @@ const state = {
     raHms: "03:21:39.7",
     decDms: "+16:52:03"
   },
-  dateStr: new Date().toISOString().split("T")[0],
+  dateStr: new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0],
   timeMode: "IST", // "IST" (local) or "UT"
   limits: {
     lower: 20.0,
@@ -20,6 +20,8 @@ const state = {
   selectedTelescope: "DOT",
   currentTimeline: null,
   scrubberHour: 20.0,  // default evening time
+  isLiveTracking: true,
+  liveInterval: null,
   isPlaying: false,
   playInterval: null,
   radarProjection: "telescope", // "telescope" (N-top, E-right as in screenshot) or "astro" (N-top, E-left)
@@ -180,18 +182,20 @@ document.addEventListener("DOMContentLoaded", () => {
     renderBatchTable();
   }
   
-  // Initial date picker
+  // Initial date picker (observatory local date)
+  state.dateStr = getCurrentObservatoryDateStr(new Date());
   document.getElementById("obsDateInput").value = state.dateStr;
-  
-  // Set initial scrubber to current local hour
-  const now = new Date();
-  const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60.0 + now.getUTCSeconds() / 3600.0;
-  state.scrubberHour = ((utcHours + DOT_OBSERVATORY.timezone) % 24 + 24) % 24;
-  document.getElementById("timeScrubber").value = state.scrubberHour.toFixed(2);
-  updateScrubberDisplay();
 
   // Run initial calculation
   recalculateAll();
+
+  // Start in live tracking mode synced to current time
+  setLiveTracking(true, { syncNow: true });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.isLiveTracking) {
+      syncToLiveNow();
+    }
+  });
   
   // Initialize Aladin Lite
   initAladinLite();
@@ -286,11 +290,12 @@ function setupEventListeners() {
 
   // Date controls
   document.getElementById("obsDateInput").addEventListener("change", (e) => {
+    if (state.isLiveTracking) setLiveTracking(false);
     state.dateStr = e.target.value;
     recalculateAll();
   });
   document.getElementById("btnDateToday").addEventListener("click", () => {
-    state.dateStr = new Date().toISOString().split("T")[0];
+    state.dateStr = getCurrentObservatoryDateStr(new Date());
     document.getElementById("obsDateInput").value = state.dateStr;
     recalculateAll();
   });
@@ -413,22 +418,25 @@ function setupEventListeners() {
 
   // Scrubber controls
   const scrubber = document.getElementById("timeScrubber");
-  scrubber.addEventListener("input", (e) => {
+  const onManualScrub = (e) => {
+    if (state.isLiveTracking) setLiveTracking(false);
     state.scrubberHour = parseFloat(e.target.value);
     updateScrubberDisplay();
     drawSkyRadar();
+  };
+  scrubber.addEventListener("pointerdown", () => {
+    if (state.isLiveTracking) setLiveTracking(false);
   });
+  scrubber.addEventListener("input", onManualScrub);
+  scrubber.addEventListener("change", onManualScrub);
 
   document.getElementById("btnScrubberNow").addEventListener("click", () => {
-    const now = new Date();
-    const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60.0 + now.getUTCSeconds() / 3600.0;
-    state.scrubberHour = ((utcHours + DOT_OBSERVATORY.timezone) % 24 + 24) % 24;
-    scrubber.value = state.scrubberHour.toFixed(2);
-    updateScrubberDisplay();
-    drawSkyRadar();
+    setLiveTracking(true, { syncNow: true });
   });
 
   document.getElementById("btnScrubberTransit").addEventListener("click", () => {
+    if (state.isLiveTracking) setLiveTracking(false);
+    if (state.isPlaying) stopPlayAnimation();
     if (state.currentTimeline && state.currentTimeline.transit) {
       state.scrubberHour = state.currentTimeline.transit.timeHours;
       scrubber.value = state.scrubberHour.toFixed(2);
@@ -717,6 +725,7 @@ function setupEventListeners() {
 }
 
 function shiftDate(deltaDays) {
+  if (state.isLiveTracking) setLiveTracking(false);
   const parts = state.dateStr.split("-").map(p => parseInt(p, 10));
   const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
   d.setUTCDate(d.getUTCDate() + deltaDays);
@@ -1891,8 +1900,71 @@ function drawSkyRadar() {
 }
 
 /**
- * Scrubber Display & Animation
+ * Scrubber Display, Live Tracking & Animation
  */
+function getCurrentObservatoryDateStr(now = new Date()) {
+  const localMs = now.getTime() + DOT_OBSERVATORY.timezone * 3600000;
+  return new Date(localMs).toISOString().split("T")[0];
+}
+
+function updateNowButtonUI() {
+  const btn = document.getElementById("btnScrubberNow");
+  if (!btn) return;
+  btn.classList.toggle("is-live", Boolean(state.isLiveTracking));
+  btn.setAttribute("aria-pressed", state.isLiveTracking ? "true" : "false");
+  btn.title = state.isLiveTracking
+    ? "Live tracking active (click to snap to current time)"
+    : "Live tracking paused (click to resume real-time tracking)";
+}
+
+function stopPlayAnimation() {
+  const btn = document.getElementById("btnPlayPause");
+  if (state.playInterval) {
+    clearInterval(state.playInterval);
+    state.playInterval = null;
+  }
+  state.isPlaying = false;
+  if (btn) {
+    btn.innerHTML = `Play`;
+    btn.classList.remove("btn-accent");
+  }
+}
+
+function syncToLiveNow() {
+  const now = new Date();
+  const todayDate = getCurrentObservatoryDateStr(now);
+  const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60.0 + now.getUTCSeconds() / 3600.0;
+  state.scrubberHour = ((utcHours + DOT_OBSERVATORY.timezone) % 24 + 24) % 24;
+
+  const scrubber = document.getElementById("timeScrubber");
+  if (scrubber) scrubber.value = state.scrubberHour.toFixed(2);
+
+  if (state.dateStr !== todayDate) {
+    state.dateStr = todayDate;
+    const dateInput = document.getElementById("obsDateInput");
+    if (dateInput) dateInput.value = todayDate;
+    recalculateAll();
+  }
+  updateScrubberDisplay();
+  drawSkyRadar();
+}
+
+function setLiveTracking(enabled, { syncNow = false } = {}) {
+  state.isLiveTracking = Boolean(enabled);
+  if (state.liveInterval) {
+    clearInterval(state.liveInterval);
+    state.liveInterval = null;
+  }
+  if (state.isLiveTracking) {
+    if (state.isPlaying) stopPlayAnimation();
+    if (syncNow) syncToLiveNow();
+    state.liveInterval = setInterval(() => {
+      if (state.isLiveTracking) syncToLiveNow();
+    }, 1000);
+  }
+  updateNowButtonUI();
+}
+
 function updateScrubberDisplay() {
   const fmt = formatModeHour(state.scrubberHour);
   const disp = document.getElementById("scrubberTimeDisplay");
@@ -1904,11 +1976,9 @@ function updateScrubberDisplay() {
 function togglePlay() {
   const btn = document.getElementById("btnPlayPause");
   if (state.isPlaying) {
-    clearInterval(state.playInterval);
-    state.isPlaying = false;
-    btn.innerHTML = `Play`;
-    btn.classList.remove("btn-accent");
+    stopPlayAnimation();
   } else {
+    if (state.isLiveTracking) setLiveTracking(false);
     state.isPlaying = true;
     btn.innerHTML = `Pause`;
     btn.classList.add("btn-accent");

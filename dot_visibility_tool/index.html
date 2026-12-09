@@ -580,7 +580,7 @@
     <button class="btn btn-sm btn-primary scrubber-ctrl" id="btnPlayPause">Play</button>
     <input type="range" id="timeScrubber" class="scrubber-ctrl" min="0" max="24" step="0.05" value="20.0">
     <span class="scrubber-time-val" id="scrubberTimeDisplay">20:00 IST</span>
-    <button class="btn btn-sm btn-ghost scrubber-ctrl" id="btnScrubberNow" title="Current time">Now</button>
+    <button class="btn btn-sm btn-ghost scrubber-ctrl scrubber-now-btn is-live" id="btnScrubberNow" title="Live tracking active (click to snap to current time)" aria-pressed="true"><span class="live-dot" aria-hidden="true"></span>Now</button>
     <button class="btn btn-sm btn-ghost scrubber-ctrl" id="btnScrubberTransit" title="Target transit">Transit</button>
     <button class="card-icon-btn scrubber-collapse-btn" id="btnToggleScrubberDock" title="Minimize / Expand Time Scrubber">▾</button>
   </div>
