@@ -207,9 +207,13 @@ class TestObservability(unittest.TestCase):
         self.assertIn(obs.telescopes["DOT_3.6m"].status, ("OBSERVABLE_NOW", "OBSERVABLE_TONIGHT", "MARGINAL"))
 
     def test_marginal_altitude_band(self) -> None:
+        # Dec -35° peaks at ~25.6°: observable for 3.6m DOT (>=20°), marginal for 1.3m DFOT (20–30°)
         obs = self.engine.evaluate(ra_deg=75.0, dec_deg=-35.0, error_arcsec=30.0, eval_time=self.night_time)
-        self.assertEqual(obs.telescopes["DOT_3.6m"].status, "MARGINAL")
+        self.assertIn(obs.telescopes["DOT_3.6m"].status, ("OBSERVABLE_NOW", "OBSERVABLE_TONIGHT"))
         self.assertEqual(obs.telescopes["DFOT_1.3m"].status, "MARGINAL")
+        # Dec -42° peaks at ~18.6°: marginal for 3.6m DOT (15–20°)
+        obs_low = self.engine.evaluate(ra_deg=75.0, dec_deg=-42.0, error_arcsec=30.0, eval_time=self.night_time)
+        self.assertEqual(obs_low.telescopes["DOT_3.6m"].status, "MARGINAL")
 
     def test_fov_triage_wxt_vs_fxt(self) -> None:
         obs_wxt = self.engine.evaluate(ra_deg=75.0, dec_deg=20.0, error_arcsec=180.0, eval_time=self.night_time)
@@ -292,7 +296,7 @@ class TestAntiSpamAndPipeline(unittest.TestCase):
                 title="GRB 261205M: Southern marginal target",
                 url="https://gcn.nasa.gov/circulars/99998",
                 ra_deg=75.0,
-                dec_deg=-35.0,
+                dec_deg=-42.0,
                 error_arcsec=10.0,
                 trigger_time_utc=None,
                 submitter="Swift",

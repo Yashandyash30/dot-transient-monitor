@@ -12,7 +12,7 @@ const DOT_OBSERVATORY = {
   elevation: 2424,    // meters
   timezone: 5.5,      // IST (UTC + 5.5)
   limits: {
-    lowerDefault: 15.0,  // degrees
+    lowerDefault: 20.0,  // degrees
     lowerMin: 5.0,
     upperZenith: 87.5   // zenith blind-spot cone limit
   }

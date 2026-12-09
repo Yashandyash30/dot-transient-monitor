@@ -19,8 +19,8 @@ observability_defaults:
 telescopes:
   DOT_3.6m:
     display_name: "3.6m DOT"
-    min_alt_deg: 30.0
-    marginal_alt_deg: 20.0
+    min_alt_deg: 20.0
+    marginal_alt_deg: 15.0
     max_alt_deg: 86.0         # Soft zenith-keyhole warning (annotate transit pause, never reject)
     max_dec_deg: null
     max_ha_hours: null

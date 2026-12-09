@@ -14,7 +14,7 @@ const state = {
   dateStr: new Date().toISOString().split("T")[0],
   timeMode: "IST", // "IST" (local) or "UT"
   limits: {
-    lower: 30.0,
+    lower: 20.0,
     upper: 86.0
   },
   selectedTelescope: "DOT",
@@ -351,12 +351,12 @@ function setupEventListeners() {
         drawFallbackFov();
       }
     } else {
-      state.limits.lower = 30.0;
+      state.limits.lower = 20.0;
       state.limits.upper = 86.0;
       if (btnPresetDOT) btnPresetDOT.classList.add("active");
       if (btnPresetDFOT) btnPresetDFOT.classList.remove("active");
       if (limitHint) {
-        limitHint.textContent = "* 3.6m DOT: 30° (AM ≤ 2.0) observable, 20–30° marginal, soft zenith keyhole >86°.";
+        limitHint.textContent = "* 3.6m DOT: ≥20° observable, 15–20° marginal, soft zenith keyhole >86°.";
       }
       if (switchInstrument && state.selectedInstrument === "DFOT_2K") {
         state.selectedInstrument = "ADFOSC";
