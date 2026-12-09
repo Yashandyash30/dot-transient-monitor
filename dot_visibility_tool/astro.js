@@ -295,6 +295,8 @@ function computeVisibilityTimeline(dateStr, target, options = {}) {
   const lon = DOT_OBSERVATORY.lon;
   const lowerLimit = options.lowerLimit !== undefined ? options.lowerLimit : DOT_OBSERVATORY.limits.lowerDefault;
   const upperLimit = options.upperLimit !== undefined ? options.upperLimit : DOT_OBSERVATORY.limits.upperZenith;
+  const maxDec = options.maxDec !== undefined ? options.maxDec : null;
+  const withinDec = maxDec === null || target.dec <= maxDec;
 
   const parts = dateStr.split("-").map(p => parseInt(p, 10));
   const year = parts[0];
@@ -359,7 +361,7 @@ function computeVisibilityTimeline(dateStr, target, options = {}) {
 
     // Is it observable during astronomical night?
     const isDarkNight = sunCoord.alt <= -18.0;
-    const isAboveLimit = targetCoord.alt >= lowerLimit && targetCoord.alt <= upperLimit;
+    const isAboveLimit = withinDec && targetCoord.alt >= lowerLimit && targetCoord.alt <= upperLimit;
     if (isDarkNight && isAboveLimit) {
       darkHoursObservable += dtHours;
     }
@@ -406,6 +408,8 @@ function computeVisibilityTimeline(dateStr, target, options = {}) {
     darkHoursObservable: darkHoursObservable,
     lowerLimit: lowerLimit,
     upperLimit: upperLimit,
+    maxDec: maxDec,
+    withinDec: withinDec,
     target: target,
     date: dateStr,
     timezone: tz

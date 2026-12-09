@@ -327,8 +327,9 @@ function setupEventListeners() {
   function updateLimitsSummary() {
     const el = document.getElementById("limitsSummary");
     if (!el) return;
-    const telLabel = state.selectedTelescope === "DFOT" ? "DFOT 1.3m" : "DOT 3.6m";
-    el.textContent = `${telLabel} · ${state.limits.lower.toFixed(0)}°–${state.limits.upper.toFixed(0)}°`;
+    const lim = getTelescopeLimits();
+    const fmtDeg = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+    el.textContent = `${lim.label} · ${fmtDeg(lim.minAlt)}°–${fmtDeg(lim.maxAlt)}°`;
   }
 
   function applyTelescopePreset(tel, switchInstrument = true) {
@@ -375,22 +376,27 @@ function setupEventListeners() {
   if (btnPresetDOT) btnPresetDOT.addEventListener("click", () => applyTelescopePreset("DOT", true));
   if (btnPresetDFOT) btnPresetDFOT.addEventListener("click", () => applyTelescopePreset("DFOT", true));
 
-  lowerLimitInput.addEventListener("change", () => {
-    const val = parseFloat(lowerLimitInput.value);
-    if (!isNaN(val) && val >= 0 && val < state.limits.upper) {
-      state.limits.lower = val;
+  function onLimitInputChange() {
+    const low = parseFloat(lowerLimitInput.value);
+    const high = parseFloat(upperLimitInput.value);
+    let changed = false;
+    if (!isNaN(low) && low >= 0 && low < (isNaN(high) ? state.limits.upper : high)) {
+      state.limits.lower = low;
+      changed = true;
+    }
+    if (!isNaN(high) && high > state.limits.lower && high <= 90) {
+      state.limits.upper = high;
+      changed = true;
+    }
+    if (changed) {
       updateLimitsSummary();
       recalculateAll();
     }
-  });
-  upperLimitInput.addEventListener("change", () => {
-    const val = parseFloat(upperLimitInput.value);
-    if (!isNaN(val) && val > state.limits.lower && val <= 90) {
-      state.limits.upper = val;
-      updateLimitsSummary();
-      recalculateAll();
-    }
-  });
+  }
+  lowerLimitInput.addEventListener("input", onLimitInputChange);
+  lowerLimitInput.addEventListener("change", onLimitInputChange);
+  upperLimitInput.addEventListener("input", onLimitInputChange);
+  upperLimitInput.addEventListener("change", onLimitInputChange);
   updateLimitsSummary();
 
   // Load target from URL query parameters (?ra=...&dec=...&name=...) when opened from alert report
@@ -842,14 +848,42 @@ async function resolveSimbad() {
 }
 
 /**
+ * Single source of truth for live Telescope Limits & active preset constraints
+ */
+function getTelescopeLimits() {
+  const lowerEl = document.getElementById("lowerLimitInput");
+  const upperEl = document.getElementById("upperLimitInput");
+  const parsedLower = lowerEl ? parseFloat(lowerEl.value) : NaN;
+  const parsedUpper = upperEl ? parseFloat(upperEl.value) : NaN;
+  let minAlt = !isNaN(parsedLower) && parsedLower >= 0 && parsedLower < 90 ? parsedLower : state.limits.lower;
+  let maxAlt = !isNaN(parsedUpper) && parsedUpper > 0 && parsedUpper <= 90 ? parsedUpper : state.limits.upper;
+  if (minAlt >= maxAlt) {
+    minAlt = state.limits.lower;
+    maxAlt = state.limits.upper;
+  } else {
+    state.limits.lower = minAlt;
+    state.limits.upper = maxAlt;
+  }
+  const isDfot = state.selectedTelescope === "DFOT";
+  return {
+    minAlt,
+    maxAlt,
+    maxDec: isDfot ? 75.0 : null,
+    label: isDfot ? "DFOT 1.3m" : "DOT 3.6m"
+  };
+}
+
+/**
  * Recalculate Visibility & Update Views
  */
 function recalculateAll() {
+  const lim = getTelescopeLimits();
   // Compute timeline for current target
   state.currentTimeline = computeVisibilityTimeline(state.dateStr, state.target, {
     tzOffset: DOT_OBSERVATORY.timezone,
-    lowerLimit: state.limits.lower,
-    upperLimit: state.limits.upper
+    lowerLimit: lim.minAlt,
+    upperLimit: lim.maxAlt,
+    maxDec: lim.maxDec
   });
 
   updateSummaryCards();
@@ -879,14 +913,27 @@ function formatModeHour(localHour) {
 function updateSummaryCards() {
   const tl = state.currentTimeline;
   if (!tl) return;
+  const lim = getTelescopeLimits();
 
   const tr = tl.transit;
   const trFmt = formatModeHour(tr.timeHours);
   const transitStr = `${trFmt.str} ${trFmt.tz}`;
 
+  let trNote = "";
+  if (lim.maxDec !== null && state.target.dec > lim.maxDec) {
+    trNote = ` · Dec > +${lim.maxDec}°`;
+  } else if (tr.alt < lim.minAlt) {
+    trNote = ` · Below ${lim.minAlt}°`;
+  } else if (tr.alt > lim.maxAlt) {
+    trNote = ` · Keyhole >${lim.maxAlt}°`;
+  }
+
   document.getElementById("sumCulminationTime").textContent = transitStr;
-  document.getElementById("sumMaxAlt").textContent = `${tr.alt.toFixed(1)}° (X=${tr.airmass.toFixed(2)})`;
-  document.getElementById("sumDarkHours").textContent = `${tl.darkHoursObservable.toFixed(1)} hrs`;
+  document.getElementById("sumMaxAlt").textContent = `${tr.alt.toFixed(1)}° (X=${tr.airmass.toFixed(2)})${trNote}`;
+  document.getElementById("sumDarkHours").textContent =
+    lim.maxDec !== null && state.target.dec > lim.maxDec
+      ? `0.0 hrs (Dec > +${lim.maxDec}°)`
+      : `${tl.darkHoursObservable.toFixed(1)} hrs`;
   
   // Sunset & Sunrise
   const ss = tl.events.sunset;
@@ -998,9 +1045,22 @@ function updateCharts() {
         }
       }
 
-      // Draw Horizontal Altitude Limits
+      // Draw Horizontal Altitude Limits & unobservable shading (read live on every draw)
+      const liveTl = state.currentTimeline || tl;
+      const lim = getTelescopeLimits();
       ctx.save();
-      const yUpper = yScale.getPixelForValue(tl.upperLimit);
+      const yUpper = yScale.getPixelForValue(lim.maxAlt);
+      const yLower = yScale.getPixelForValue(lim.minAlt);
+
+      // Subtle shaded unobservable regions below minAlt and above maxAlt
+      ctx.fillStyle = "rgba(201, 93, 78, 0.08)";
+      if (yLower < chartArea.bottom) {
+        ctx.fillRect(chartArea.left, yLower, chartArea.right - chartArea.left, chartArea.bottom - yLower);
+      }
+      if (lim.maxAlt < 90 && yUpper > chartArea.top) {
+        ctx.fillRect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, yUpper - chartArea.top);
+      }
+
       ctx.strokeStyle = "rgba(201, 93, 78, 0.82)";
       ctx.lineWidth = 1.3;
       ctx.setLineDash([5, 4]);
@@ -1009,7 +1069,6 @@ function updateCharts() {
       ctx.lineTo(chartArea.right, yUpper);
       ctx.stroke();
 
-      const yLower = yScale.getPixelForValue(tl.lowerLimit);
       ctx.beginPath();
       ctx.moveTo(chartArea.left, yLower);
       ctx.lineTo(chartArea.right, yLower);
@@ -1017,8 +1076,9 @@ function updateCharts() {
 
       ctx.fillStyle = "rgba(201, 93, 78, 0.92)";
       ctx.font = "10px 'JetBrains Mono', monospace";
-      ctx.fillText(`Upper Limit (${tl.upperLimit}°)`, chartArea.left + 8, yUpper - 4);
-      ctx.fillText(`Lower Limit (${tl.lowerLimit}°)`, chartArea.left + 8, yLower - 4);
+      const upperLabelY = yUpper - 4 < chartArea.top + 10 ? yUpper + 11 : yUpper - 4;
+      ctx.fillText(`Upper Limit (${lim.maxAlt}°)`, chartArea.left + 8, upperLabelY);
+      ctx.fillText(`Lower Limit (${lim.minAlt}°)`, chartArea.left + 8, yLower - 4);
 
       // Draw Vertical Lines: Sunrise, Sunset, Twilights (midnight-centered)
       const isNarrow = chart.width < 500;
@@ -1046,10 +1106,10 @@ function updateCharts() {
         }
       };
 
-      drawVLine(tl.events.sunset, "rgba(212, 163, 74, 0.85)", "Sunset", "Set");
-      drawVLine(tl.events.sunrise, "rgba(212, 163, 74, 0.85)", "Sunrise", "Rise");
-      drawVLine(tl.events.astroDusk, "rgba(154, 126, 59, 0.85)", "Astro Dusk", "Dusk");
-      drawVLine(tl.events.astroDawn, "rgba(154, 126, 59, 0.85)", "Astro Dawn", "Dawn");
+      drawVLine(liveTl.events.sunset, "rgba(212, 163, 74, 0.85)", "Sunset", "Set");
+      drawVLine(liveTl.events.sunrise, "rgba(212, 163, 74, 0.85)", "Sunrise", "Rise");
+      drawVLine(liveTl.events.astroDusk, "rgba(154, 126, 59, 0.85)", "Astro Dusk", "Dusk");
+      drawVLine(liveTl.events.astroDawn, "rgba(154, 126, 59, 0.85)", "Astro Dawn", "Dawn");
 
       // Muted olive-green line: Current Time
       const now = new Date();
@@ -1198,13 +1258,15 @@ function updateCharts() {
 
   // Overlay batch targets if option enabled
   if (state.plotBatchOverlay && state.batchTargets.length > 0) {
+    const lim = getTelescopeLimits();
     const palette = ["#D4A34A", "#6EA873", "#C95D4E", "#9A7E3B", "#8F997A", "#B29347"];
     state.batchTargets.forEach((t, i) => {
       if (t.name === state.target.name) return; // already plotted
       const tTimeline = computeVisibilityTimeline(state.dateStr, t, {
         tzOffset: DOT_OBSERVATORY.timezone,
-        lowerLimit: state.limits.lower,
-        upperLimit: state.limits.upper
+        lowerLimit: lim.minAlt,
+        upperLimit: lim.maxAlt,
+        maxDec: lim.maxDec
       });
       datasets.push({
         label: t.name,
@@ -1572,9 +1634,12 @@ function drawSkyRadar() {
   drawRing(60, "rgba(255, 255, 255, 0.08)", [2, 3], "60°");
   drawRing(30, "rgba(255, 255, 255, 0.08)", [2, 3], "30°");
 
-  // Altitude Limit Rings (Muted danger coral)
-  drawRing(state.limits.lower, "rgba(201, 93, 78, 0.55)", [4, 4], `${state.limits.lower}° Limit`);
-  drawRing(state.limits.upper, "rgba(201, 93, 78, 0.60)", [3, 3], `Zenith (${state.limits.upper}°)`);
+  // Altitude Limit Rings (Muted danger coral, read from live getTelescopeLimits)
+  const lim = getTelescopeLimits();
+  drawRing(lim.minAlt, "rgba(201, 93, 78, 0.55)", [4, 4], `${lim.minAlt}° Limit`);
+  if (lim.maxAlt < 90) {
+    drawRing(lim.maxAlt, "rgba(201, 93, 78, 0.60)", [3, 3], `Zenith (${lim.maxAlt}°)`);
+  }
 
   // Crosshairs & Cardinal Directions
   ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
@@ -1677,8 +1742,9 @@ function drawSkyRadar() {
     ctx.shadowBlur = 8;
     ctx.beginPath();
     let obsStarted = false;
+    const withinDec = lim.maxDec === null || state.target.dec <= lim.maxDec;
     state.currentTimeline.timeline.forEach(p => {
-      if (p.targetAlt >= state.limits.lower && p.targetAlt <= state.limits.upper) {
+      if (withinDec && p.targetAlt >= lim.minAlt && p.targetAlt <= lim.maxAlt) {
         const xy = altAzToXY(p.targetAlt, p.targetAz);
         if (!obsStarted) { ctx.moveTo(xy.x, xy.y); obsStarted = true; }
         else { ctx.lineTo(xy.x, xy.y); }
@@ -2549,11 +2615,13 @@ function addCurrentToBatch() {
 }
 
 function recomputeBatchMetrics() {
+  const lim = getTelescopeLimits();
   state.batchTargets.forEach(t => {
     const tl = computeVisibilityTimeline(state.dateStr, t, {
       tzOffset: DOT_OBSERVATORY.timezone,
-      lowerLimit: state.limits.lower,
-      upperLimit: state.limits.upper
+      lowerLimit: lim.minAlt,
+      upperLimit: lim.maxAlt,
+      maxDec: lim.maxDec
     });
     t.transit = tl.transit;
     t.darkHours = tl.darkHoursObservable;
