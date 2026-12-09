@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from typing import Callable
@@ -62,7 +63,7 @@ def search_circulars_for_event(event_id: str, cfg: AppConfig, timeout: int = 15)
     return sorted(found_ids)
 
 
-def build_kafka_consumer(cfg: AppConfig):
+def build_kafka_consumer(cfg: AppConfig, *, group_id: str | None = None):
     """Build a confluent_kafka Consumer with Python OAuth2 token callback (avoids static-curl CA issues)."""
     try:
         import confluent_kafka
@@ -96,7 +97,7 @@ def build_kafka_consumer(cfg: AppConfig):
         "security.protocol": "sasl_ssl",
         "sasl.mechanisms": "OAUTHBEARER",
         "ssl.ca.location": certifi.where(),
-        "group.id": cfg.gcn.get("consumer_group", "dot-alert-monitor-v1"),
+        "group.id": group_id or cfg.gcn.get("consumer_group", "dot-alert-monitor-v1"),
         "auto.offset.reset": cfg.gcn.get("auto_offset_reset", "latest"),
         "enable.auto.commit": False,
         "oauth_cb": oauth_cb,
@@ -177,3 +178,139 @@ def run_kafka_consumer(cfg: AppConfig, on_alert: Callable[[ParsedAlert], None]) 
                     consumer.close()
                 except Exception:
                     pass
+
+
+def replay_kafka_notices(
+    cfg: AppConfig,
+    hours: float,
+    on_alert: Callable[[ParsedAlert], None],
+    *,
+    topics: list[str] | None = None,
+) -> dict:
+    """Replay historical Kafka notices from (now - hours) to current high-watermark using an ephemeral group."""
+    import confluent_kafka
+
+    if topics:
+        target_topics = [t.strip() for t in topics if t and t.strip()]
+    else:
+        target_topics = [t for t in cfg.gcn.get("topics", []) if t != "gcn.circulars"]
+    if not target_topics:
+        return {"topics": [], "messages_read": 0, "alerts_parsed": 0, "alerts_processed": 0}
+
+    ephemeral_group = f"dot-alert-replay-{int(time.time())}-{os.getpid()}"
+    consumer = build_kafka_consumer(cfg, group_id=ephemeral_group)
+    enabled = cfg.enabled_categories
+    patterns = cfg.filter_patterns
+    start_ms = int((time.time() - float(hours) * 3600.0) * 1000)
+
+    messages_read = 0
+    alerts_parsed = 0
+    alerts_processed = 0
+
+    try:
+        cluster_meta = consumer.list_topics(timeout=20)
+        seek_reqs = []
+        high_watermarks: dict[tuple[str, int], int] = {}
+
+        for t_name in target_topics:
+            t_meta = cluster_meta.topics.get(t_name)
+            if t_meta is None or t_meta.error is not None:
+                logger.warning("Replay topic unavailable on broker: %s", t_name)
+                continue
+            for part_id in sorted(t_meta.partitions.keys()):
+                tp = confluent_kafka.TopicPartition(t_name, part_id)
+                lo, hi = consumer.get_watermark_offsets(tp, timeout=15)
+                if hi <= lo:
+                    continue
+                high_watermarks[(t_name, part_id)] = hi
+                seek_reqs.append(confluent_kafka.TopicPartition(t_name, part_id, start_ms))
+
+        if not seek_reqs:
+            logger.info("No non-empty partitions found for replay topics: %s", target_topics)
+            return {
+                "topics": target_topics,
+                "messages_read": 0,
+                "alerts_parsed": 0,
+                "alerts_processed": 0,
+            }
+
+        resolved = consumer.offsets_for_times(seek_reqs, timeout=20)
+        active_tps = []
+        remaining: dict[tuple[str, int], int] = {}
+        for tp in resolved:
+            hi = high_watermarks[(tp.topic, tp.partition)]
+            if tp.offset is not None and tp.offset >= 0 and tp.offset < hi:
+                active_tps.append(confluent_kafka.TopicPartition(tp.topic, tp.partition, tp.offset))
+                remaining[(tp.topic, tp.partition)] = hi
+
+        if not active_tps:
+            logger.info("No messages within last %.1fh for topics: %s", hours, target_topics)
+            return {
+                "topics": target_topics,
+                "messages_read": 0,
+                "alerts_parsed": 0,
+                "alerts_processed": 0,
+            }
+
+        consumer.assign(active_tps)
+        logger.info(
+            "Replaying %d partition(s) across %s from last %.1fh (ephemeral group %s)",
+            len(active_tps),
+            target_topics,
+            hours,
+            ephemeral_group,
+        )
+
+        empty_polls = 0
+        while remaining and empty_polls < 10:
+            msg = consumer.poll(timeout=1.5)
+            if msg is None:
+                empty_polls += 1
+                continue
+            if msg.error():
+                if msg.error().code() == confluent_kafka.KafkaError._PARTITION_EOF:
+                    remaining.pop((msg.topic(), msg.partition()), None)
+                else:
+                    logger.warning("Replay Kafka error: %s", msg.error())
+                continue
+
+            empty_polls = 0
+            messages_read += 1
+            t_name = msg.topic()
+            part_id = msg.partition()
+            off = msg.offset()
+            raw_value = msg.value()
+
+            if t_name == "gcn.circulars":
+                try:
+                    payload = json.loads(raw_value.decode("utf-8"))
+                    alert = parse_circular(payload, patterns, enabled_categories=enabled)
+                except Exception as exc:
+                    logger.warning("Replay invalid JSON on gcn.circulars: %s", exc)
+                    alert = None
+            else:
+                alert = parse_notice(t_name, raw_value, enabled_categories=enabled)
+
+            if alert is not None:
+                alerts_parsed += 1
+                try:
+                    on_alert(alert)
+                    alerts_processed += 1
+                except Exception:
+                    logger.exception("Replay error handling alert %s", alert.source_id)
+
+            hi = remaining.get((t_name, part_id))
+            if hi is not None and off >= hi - 1:
+                remaining.pop((t_name, part_id), None)
+
+        return {
+            "topics": target_topics,
+            "messages_read": messages_read,
+            "alerts_parsed": alerts_parsed,
+            "alerts_processed": alerts_processed,
+        }
+    finally:
+        try:
+            consumer.close()
+        except Exception:
+            pass

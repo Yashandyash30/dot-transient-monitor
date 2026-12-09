@@ -13,7 +13,12 @@ from astropy import units as u
 from astropy.coordinates import SkyCoord
 
 from .config import AppConfig, load_config
-from .gcn_stream import fetch_circular_rest, run_kafka_consumer, search_circulars_for_event
+from .gcn_stream import (
+    fetch_circular_rest,
+    replay_kafka_notices,
+    run_kafka_consumer,
+    search_circulars_for_event,
+)
 from .notifier import format_telegram_html, send_telegram_alert, send_telegram_text
 from .observability import ObservabilityEngine
 from .parser import (
@@ -453,12 +458,25 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--test-circular", type=int, metavar="ID", help="Fetch & evaluate a GCN Circular by ID")
     mode.add_argument("--backfill", type=str, metavar="EVENT_ID", help="Backfill all GCN Circulars for an event")
     mode.add_argument(
+        "--replay-notices-hours",
+        type=float,
+        metavar="HOURS",
+        help="Replay historical Kafka notices from the last N hours (Telegram muted)",
+    )
+    mode.add_argument(
         "--check-coord",
         nargs=2,
         metavar=("RA", "DEC"),
         help="Manual DOT/DFOT observability check (decimal deg or HMS DMS)",
     )
     mode.add_argument("--send-test-telegram", action="store_true", help="Send a test Telegram message")
+
+    ap.add_argument(
+        "--topic",
+        action="append",
+        default=None,
+        help="Optional Kafka topic(s) for --replay-notices-hours (repeatable)",
+    )
 
     ap.add_argument("--name", default="MANUAL_TARGET", help="Event name for --check-coord")
     ap.add_argument("--err-arcsec", type=float, default=None, help="Error radius in arcsec for --check-coord")
@@ -523,6 +541,20 @@ def main(argv: list[str] | None = None) -> int:
             print("Errors:", res["errors"])
         if res["html_path"]:
             print(f"HTML report: {res['html_path']}")
+        return 0
+
+    if args.replay_notices_hours is not None:
+        summary = replay_kafka_notices(
+            cfg,
+            hours=args.replay_notices_hours,
+            on_alert=lambda a: pipeline.process_alert(a, dry_run=False, force=False, notify=False),
+            topics=args.topic,
+        )
+        print(
+            f"Replay complete ({args.replay_notices_hours:g}h, topics={summary['topics']}): "
+            f"read={summary['messages_read']}, parsed={summary['alerts_parsed']}, "
+            f"processed={summary['alerts_processed']}"
+        )
         return 0
 
     if args.test_circular is not None:

@@ -53,6 +53,34 @@ def _planner_url(ra_deg: float, dec_deg: float, event_id: str) -> str:
     return f"planner/?ra={ra_deg:.6f}&dec={dec_deg:.6f}&name={quote(event_id, safe='')}"
 
 
+def _format_source_display(source_id: str) -> tuple[str, str | None]:
+    """Format internal source_id into (concise_label, optional_subline) for display."""
+    raw = (source_id or "").strip()
+    if not raw:
+        return "—", None
+    if raw.startswith("circular:"):
+        cid = raw.split(":", 1)[1].strip()
+        return (f"GCN {cid}" if cid else "GCN Circular"), None
+    if raw.startswith("manual:"):
+        name = raw.split(":", 1)[1].strip()
+        return (f"Manual · {name}" if name else "Manual"), None
+    if raw.startswith("notice:"):
+        parts = raw.split(":")
+        topic = parts[1].strip() if len(parts) > 1 else ""
+        ident = parts[2].strip() if len(parts) > 2 else ""
+        t_segs = [s for s in topic.split(".") if s]
+        if len(t_segs) >= 2 and t_segs[-1].lower() in ("alert", "frb"):
+            short_topic = f"{t_segs[-2].upper()}_{t_segs[-1].upper()}"
+        elif t_segs:
+            short_topic = t_segs[-1]
+        else:
+            short_topic = "Notice"
+        label = f"Notice · {short_topic}"
+        sub = f"#{ident}" if ident else None
+        return label, sub
+    return raw, None
+
+
 def _parse_event_date(
     event_id: str,
     trigger_time_utc: str | None = None,
@@ -236,10 +264,12 @@ def generate_html_report(
             active_src_id = str(best_coord_la.get("source_id") or active_src_id)
             active_src_url = str(best_coord_la.get("url") or active_src_url)
 
+    active_lbl, active_sub = _format_source_display(active_src_id)
+    active_disp = f"{active_lbl} ({active_sub})" if active_sub else active_lbl
     src_link = (
-        f'<a href="{html.escape(active_src_url)}" target="_blank" rel="noopener">{html.escape(active_src_id)}</a>'
+        f'<a href="{html.escape(active_src_url)}" target="_blank" rel="noopener" title="{html.escape(active_src_id)}">{html.escape(active_disp)}</a>'
         if active_src_url
-        else html.escape(active_src_id)
+        else f'<span title="{html.escape(active_src_id)}">{html.escape(active_disp)}</span>'
     )
     if sorted_linked and len(sorted_linked) > 1:
         src_link += f' <span class="muted">({len(sorted_linked)} alerts)</span>'
@@ -277,13 +307,16 @@ def generate_html_report(
     if sorted_linked:
         l_rows = ""
         for la in sorted_linked:
-            la_src = html.escape(str(la.get("source_id") or ""))
+            raw_src = str(la.get("source_id") or "")
+            src_lbl, src_sub = _format_source_display(raw_src)
             la_url = str(la.get("url") or "")
-            src_cell = (
-                f'<a href="{html.escape(la_url)}" target="_blank" rel="noopener">{la_src}</a>'
+            src_primary = (
+                f'<a href="{html.escape(la_url)}" target="_blank" rel="noopener">{html.escape(src_lbl)}</a>'
                 if la_url
-                else la_src
+                else html.escape(src_lbl)
             )
+            src_sub_html = f'<span class="src-sub">{html.escape(src_sub)}</span>' if src_sub else ""
+            src_cell = f"{src_primary}{src_sub_html}"
             la_inst = html.escape(str(la.get("instrument") or "—"))
             la_coords = (
                 f"{float(la['ra_deg']):.4f}, {float(la['dec_deg']):+.4f}"
@@ -303,9 +336,9 @@ def generate_html_report(
             best_pill = ' <span class="best-tag">Best Loc</span>' if is_best else ""
             l_rows += (
                 f"<tr>"
-                f'<td class="mono nowrap">{src_cell}</td>'
+                f'<td class="src-col" title="{html.escape(raw_src)}">{src_cell}</td>'
                 f'<td class="nowrap"><span class="inst-tag">{la_inst}</span>{best_pill}</td>'
-                f"<td>{title_cell}</td>"
+                f'<td class="title-col">{title_cell}</td>'
                 f'<td class="mono nowrap">{la_coords}</td>'
                 f'<td class="mono muted nowrap">{la_err}</td>'
                 f'<td class="mono muted nowrap">{la_time}</td>'
@@ -317,7 +350,7 @@ def generate_html_report(
       <h2>Linked Circulars &amp; Notices ({len(sorted_linked)})</h2>
     </div>
     <div class="table-wrap">
-      <table>
+      <table class="linked-table">
         <thead><tr><th>Source</th><th>Instrument</th><th>Title</th><th>RA, Dec (°)</th><th>Err</th><th>UTC</th></tr></thead>
         <tbody>{l_rows}</tbody>
       </table>
@@ -340,7 +373,9 @@ def generate_html_report(
                 if la.get("error_arcsec") is not None
                 else ""
             )
-            la_src = html.escape(str(la.get("source_id") or ""))
+            raw_src = str(la.get("source_id") or "")
+            raw_lbl, raw_sub = _format_source_display(raw_src)
+            la_src_disp = html.escape(f"{raw_lbl} ({raw_sub})" if raw_sub else raw_lbl)
             la_title = html.escape(str(la.get("title") or la.get("raw_event_id") or ""))
             la_sub = str(la.get("submitter") or "").strip()
             sub_str = f" · {html.escape(la_sub)}" if la_sub else ""
@@ -349,7 +384,7 @@ def generate_html_report(
             blocks.append(
                 f'<details class="raw-item"{open_attr}>'
                 f'<summary>{best_chip}{err_chip}<span class="mono muted">{la_time} UTC</span> {inst_chip}'
-                f'<span class="mono">{la_src}</span> — {la_title}<span class="muted">{sub_str}</span></summary>'
+                f'<span class="mono" title="{html.escape(raw_src)}">{la_src_disp}</span> — {la_title}<span class="muted">{sub_str}</span></summary>'
                 f"<pre>{html.escape(la_raw)}</pre>"
                 f"</details>"
             )
@@ -454,6 +489,10 @@ def generate_html_report(
   tr:last-child td {{ border-bottom:none; }}
   th {{ color:var(--ink-2); background:var(--surface-head); font-size:0.72rem; font-weight:500; text-transform:uppercase; letter-spacing:0.05em; white-space:nowrap; }}
   td {{ overflow-wrap:anywhere; }}
+  .linked-table td.src-col {{ white-space:normal; overflow-wrap:anywhere; word-break:break-word; max-width:190px; width:190px; font-family:var(--font-mono); font-size:0.78rem; line-height:1.35; }}
+  .linked-table .src-sub {{ display:block; font-size:0.72rem; color:var(--muted); margin-top:2px; }}
+  .linked-table td.title-col {{ min-width:240px; white-space:normal; overflow-wrap:break-word; word-break:normal; }}
+  .linked-table td.title-col a {{ overflow-wrap:break-word; word-break:normal; }}
   .muted {{ color:var(--muted); overflow-wrap:anywhere; }}
   .plot {{ width:100%; max-width:100%; height:auto; border-radius:4px; border:1px solid var(--line); display:block; }}
   .links {{ display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }}
