@@ -303,21 +303,24 @@ class TestAntiSpamAndPipeline(unittest.TestCase):
             self.assertFalse(res_marg["should_notify"])
 
             # Inline button URL check (driven by PUBLIC_BASE_URL / web.public_base_url)
-            cfg.web["public_base_url"] = "https://alerts.example.org"
-            markup = build_reply_markup(marginal_alert, cfg)
-            self.assertIsNotNone(markup)
-            assert markup is not None
-            self.assertEqual(
-                markup["inline_keyboard"][0][0]["url"],
-                "https://alerts.example.org/GRB261205M.html",
-            )
-            # Empty PUBLIC_BASE_URL omits report button cleanly
-            cfg.web["public_base_url"] = ""
-            markup_no_url = build_reply_markup(marginal_alert, cfg)
-            self.assertIsNotNone(markup_no_url)
-            assert markup_no_url is not None
-            self.assertEqual(len(markup_no_url["inline_keyboard"][0]), 1)
-            self.assertEqual(markup_no_url["inline_keyboard"][0][0]["url"], marginal_alert.url)
+            import os
+            from unittest.mock import patch
+            with patch.dict(os.environ, {"PUBLIC_BASE_URL": "", "DOT_PUBLIC_BASE_URL": ""}):
+                cfg.web["public_base_url"] = "https://alerts.example.org"
+                markup = build_reply_markup(marginal_alert, cfg)
+                self.assertIsNotNone(markup)
+                assert markup is not None
+                self.assertEqual(
+                    markup["inline_keyboard"][0][0]["url"],
+                    "https://alerts.example.org/GRB261205M.html",
+                )
+                # Empty PUBLIC_BASE_URL omits report button cleanly
+                cfg.web["public_base_url"] = ""
+                markup_no_url = build_reply_markup(marginal_alert, cfg)
+                self.assertIsNotNone(markup_no_url)
+                assert markup_no_url is not None
+                self.assertEqual(len(markup_no_url["inline_keyboard"][0]), 1)
+                self.assertEqual(markup_no_url["inline_keyboard"][0][0]["url"], marginal_alert.url)
             msg = format_telegram_html(marginal_alert, res_marg["obs"])
             self.assertIn("GRB261205M", msg)
             pipe.store.close()
