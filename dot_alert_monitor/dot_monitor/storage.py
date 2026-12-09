@@ -19,11 +19,19 @@ STATUS_RANK = {
 }
 
 # Spatio-temporal grouping constants
+T0_MATCH_WINDOW_SEC = 30.0            # Burst T0 match (links trigger notices to GRB even across degree-scale shifts)
 NO_COORD_WINDOW_SEC = 120.0
 COORD_WINDOW_SEC = 300.0
 MIN_MATCH_RADIUS_DEG = 60.0 / 3600.0  # 60 arcsec floor
 MAX_MATCH_RADIUS_DEG = 3.0            # 3 deg cap
 FALLBACK_ERROR_ARCSEC = 15.0 * 60.0   # 15 arcmin fallback when coords present but error is NULL
+
+
+def _explicit_grb_name(eid: str | None) -> str | None:
+    s = normalize_event_id(eid or "")
+    if s.startswith("grb") and len(s) >= 9 and s[3:9].isdigit():
+        return s
+    return None
 
 
 def angular_separation_deg(ra1: float, dec1: float, ra2: float, dec2: float) -> float:
@@ -260,13 +268,24 @@ class StateStore:
                 """
             ).fetchall()
 
+            best_t0_match: tuple[float, str] | None = None
             best_coord_match: tuple[float, float, str] | None = None
             best_time_match: tuple[float, str] | None = None
+            inc_grb = _explicit_grb_name(event_id)
             for cand in candidates:
                 cand_dt = parse_utc_timestamp(cand["trigger_time_utc"])
                 if cand_dt is None:
                     continue
                 dt_sec = abs((inc_dt - cand_dt).total_seconds())
+                cand_id = str(cand["event_id"])
+                cand_grb = _explicit_grb_name(cand_id)
+
+                # Burst T0 match within ±30s (unless two distinct named GRBs)
+                if dt_sec <= T0_MATCH_WINDOW_SEC and not (inc_grb and cand_grb and inc_grb != cand_grb):
+                    score_t0 = (dt_sec, cand_id)
+                    if best_t0_match is None or score_t0 < best_t0_match:
+                        best_t0_match = score_t0
+
                 has_cand_coords = cand["ra_deg"] is not None and cand["dec_deg"] is not None
 
                 if has_inc_coords and has_cand_coords:
@@ -282,15 +301,17 @@ class StateStore:
                         ra_deg, dec_deg, float(cand["ra_deg"]), float(cand["dec_deg"])
                     )
                     if sep_deg <= thresh_deg:
-                        score = (sep_deg, dt_sec, str(cand["event_id"]))
+                        score = (sep_deg, dt_sec, cand_id)
                         if best_coord_match is None or score < best_coord_match:
                             best_coord_match = score
                 else:
                     if dt_sec <= NO_COORD_WINDOW_SEC:
-                        score_t = (dt_sec, str(cand["event_id"]))
+                        score_t = (dt_sec, cand_id)
                         if best_time_match is None or score_t < best_time_match:
                             best_time_match = score_t
 
+            if best_t0_match is not None:
+                return best_t0_match[1]
             if best_coord_match is not None:
                 return best_coord_match[2]
             if best_time_match is not None:
@@ -429,18 +450,23 @@ class StateStore:
         trigger_time_utc: str | None = None,
         aliases: list[str] | None = None,
         instrument: str | None = None,
+        is_human_refined: bool = False,
     ) -> dict[str, Any]:
-        """Upsert canonical event, promoting tightest localization and merging metadata."""
+        """Upsert canonical event, promoting tightest localization (or HITL refinement at same tier)."""
         prev = self.get_event(event_id)
 
-        # Promote tightest localization (new coords replacing None, or strictly smaller error_arcsec)
+        # Promote tightest localization (new coords replacing None, strictly smaller error, or HITL at same tier)
         best_ra, best_dec, best_err = ra_deg, dec_deg, error_arcsec
         if prev is not None and prev.get("ra_deg") is not None and prev.get("dec_deg") is not None:
             prev_err = prev.get("error_arcsec")
             incoming_has_coords = ra_deg is not None and dec_deg is not None
             promote = False
             if incoming_has_coords:
-                if error_arcsec is not None and (prev_err is None or error_arcsec < prev_err):
+                if error_arcsec is not None and (
+                    prev_err is None
+                    or error_arcsec < prev_err
+                    or (is_human_refined and error_arcsec <= prev_err)
+                ):
                     promote = True
             if not promote:
                 best_ra = prev["ra_deg"]

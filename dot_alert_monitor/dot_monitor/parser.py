@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -20,6 +21,22 @@ _SVOM_ID_RE = re.compile(r"\b(sb\d{8}|SVOM[_-]?sb\d{8})\b", re.IGNORECASE)
 _ICECUBE_ID_RE = re.compile(r"\b(IceCube[-_\s]?\d{6}[A-Z]?)\b", re.IGNORECASE)
 _GW_ID_RE = re.compile(r"\b((?:GW|S)\d{6}[a-z]{0,2})\b")
 _AT_SN_ID_RE = re.compile(r"\b((?:AT|SN)\s?20\d{2}[a-z]{1,4})\b", re.IGNORECASE)
+_TRIGGER_NUM_RE = re.compile(
+    r"\btrigger(?:\s*(?:num(?:ber)?|id))?\s*[:=#]?\s*(\d{6,10})\b",
+    re.IGNORECASE,
+)
+_HITL_RE = re.compile(
+    r"\b(?:human[-\s]+in[-\s]+the[-\s]+loop|hitl|manual(?:ly)?\s+(?:refined|updated|localized))\b",
+    re.IGNORECASE,
+)
+_CIRC_T0_HMS_DMY_RE = re.compile(
+    r"\b(?:at\s+)?(\d{1,2}:\d{2}:\d{2})(?:\.\d+)?\s*(?:UT|UTC)\s+on\s+(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\b",
+    re.IGNORECASE,
+)
+_CIRC_T0_YMD_HMS_RE = re.compile(
+    r"\b(\d{4}-\d{2}-\d{2})[T\s]+(\d{2}:\d{2}:\d{2})(?:\.\d+)?\s*(?:Z|UT|UTC)\b",
+    re.IGNORECASE,
+)
 
 # Excluded non-target subjects (prevent body mentions like "no Swift/Fermi GRB" from misclassifying)
 _EXCLUDED_SUBJECT_RE = re.compile(
@@ -120,6 +137,7 @@ class ParsedAlert:
     event_date: str | None = None
     aliases: list[str] = field(default_factory=list)
     instrument: str | None = None
+    is_human_refined: bool = False
 
     @property
     def has_coords(self) -> bool:
@@ -213,6 +231,27 @@ def extract_event_date(
     return None
 
 
+def _extract_circular_trigger_time(text: str) -> str | None:
+    """Extract burst T0 UTC ISO timestamp from circular opening text when explicitly stated."""
+    m = _CIRC_T0_HMS_DMY_RE.search(text or "")
+    if m:
+        hms, dmy = m.group(1), m.group(2)
+        for fmt in ("%d %b %Y %H:%M:%S", "%d %B %Y %H:%M:%S"):
+            try:
+                dt = datetime.strptime(f"{dmy} {hms}", fmt).replace(tzinfo=timezone.utc)
+                return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+            except ValueError:
+                continue
+    m2 = _CIRC_T0_YMD_HMS_RE.search(text or "")
+    if m2:
+        try:
+            dt = datetime.strptime(f"{m2.group(1)} {m2.group(2)}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+            return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            pass
+    return None
+
+
 def extract_aliases(text: str, primary_id: str | None = None) -> list[str]:
     """Extract all transient IDs referenced in subject/opening lines for cross-circular grouping."""
     found: list[str] = []
@@ -238,6 +277,8 @@ def extract_aliases(text: str, primary_id: str | None = None) -> list[str]:
     for pat in (_EP_ID_RE, _GRB_ID_RE, _FRB_ID_RE, _SVOM_ID_RE, _ICECUBE_ID_RE, _GW_ID_RE, _AT_SN_ID_RE):
         for m in pat.finditer(text or ""):
             _add(m.group(1))
+    for m in _TRIGGER_NUM_RE.finditer(text or ""):
+        _add(f"TRIG_{m.group(1)}")
     return found
 
 
@@ -385,14 +426,14 @@ def parse_circular(
     ra_deg, dec_deg = extract_coords(combined)
     err_arcsec = extract_error_arcsec(combined)
 
-    created_on = payload.get("createdOn")
-    published_iso = to_utc_iso(created_on)
-    trigger_time = published_iso or (str(created_on) if created_on is not None else None)
-    ev_date = extract_event_date(event_id, trigger_time, published_iso)
-
-    # Parse aliases from subject + first 3 non-empty lines of body
+    # Parse aliases & burst T0 from subject + first 3 non-empty lines of body
     opening_lines = [ln.strip() for ln in body.splitlines() if ln.strip()][:3]
     alias_scope = f"{subject}\n" + "\n".join(opening_lines)
+    created_on = payload.get("createdOn")
+    published_iso = to_utc_iso(created_on)
+    burst_t0_iso = _extract_circular_trigger_time(alias_scope)
+    trigger_time = burst_t0_iso or published_iso or (str(created_on) if created_on is not None else None)
+    ev_date = extract_event_date(event_id, trigger_time, published_iso)
     aliases = extract_aliases(alias_scope, primary_id=event_id)
     instrument = detect_instrument(f"{subject}\n{submitter}")
     url = f"https://gcn.nasa.gov/circulars/{circ_id}" if circ_id else ""
@@ -430,13 +471,22 @@ def parse_classic_text_notice(topic: str, raw_bytes: bytes) -> ParsedAlert | Non
         return None
 
     kv: dict[str, str] = {}
+    comments_lines: list[str] = []
     for line in text.splitlines():
-        if ":" not in line or line.startswith("COMMENTS"):
+        if ":" not in line:
             continue
         k, v = line.split(":", 1)
         k = k.strip().upper()
+        if k == "COMMENTS":
+            val = v.strip()
+            if val:
+                comments_lines.append(val)
+            continue
         if k and k not in kv:
             kv[k] = v.strip()
+
+    comments_text = "\n".join(comments_lines)
+    is_human_refined = bool(_HITL_RE.search(comments_text))
 
     notice_type = kv.get("NOTICE_TYPE") or topic.split(".")[-1]
     trig_raw = kv.get("TRIGGER_NUM") or kv.get("TRIGGER_ID") or ""
@@ -455,10 +505,12 @@ def parse_classic_text_notice(topic: str, raw_bytes: bytes) -> ParsedAlert | Non
             unit_str = u_m.group(1) if u_m else "arcmin"
             err_arcsec = _unit_to_arcsec(err_val, unit_str)
 
-    # Group Swift BAT/XRT/UVOT notices under the same event_id so XRT refines BAT
+    # Group Swift BAT/XRT/UVOT and Fermi notices under consistent prefixes
     topic_up = topic.upper()
     if "SWIFT" in topic_up:
         prefix = "SWIFT"
+    elif "FERMI_GBM" in topic_up:
+        prefix = "FERMI_GBM"
     elif "FERMI_LAT" in topic_up:
         prefix = "FERMI_LAT"
     else:
@@ -474,16 +526,26 @@ def parse_classic_text_notice(topic: str, raw_bytes: bytes) -> ParsedAlert | Non
     pub_iso = to_utc_iso(kv.get("NOTICE_DATE")) or trig_iso
     trig_time = trig_iso or raw_trig or None
     ev_date = extract_event_date(event_id, trig_time, pub_iso)
-    aliases = extract_aliases(f"{event_id}\n{fallback_id}", primary_id=event_id)
+    alias_text = f"{event_id}\n{fallback_id}"
+    if trig_num:
+        alias_text += f"\ntrigger {trig_num}"
+    aliases = extract_aliases(alias_text, primary_id=event_id)
     instrument = detect_instrument(notice_type, topic=topic)
-    src_id = f"notice:{topic}:{trig_num or event_id}:{kv.get('NOTICE_DATE', '')}"
+    # Include NOTICE_DATE + coordinate/error fingerprint so HITL updates reusing RECORD_NUM: 0 never collide
+    notice_date_raw = kv.get("NOTICE_DATE", "")
+    fp_payload = f"{notice_date_raw}|{ra_deg}|{dec_deg}|{err_arcsec}|{int(is_human_refined)}"
+    fp = hashlib.sha1(fp_payload.encode("utf-8")).hexdigest()[:8]
+    src_id = f"notice:{topic}:{trig_num or event_id}:{notice_date_raw}:{fp}"
+
+    hitl_tag = " [Human-in-the-loop]" if is_human_refined else ""
+    title_str = f"{notice_type}{hitl_tag} (Trig {trig_num})" if trig_num else f"{notice_type}{hitl_tag}"
 
     return ParsedAlert(
         source_id=src_id,
         source_type="notice",
         category="GRB",
         event_id=event_id,
-        title=f"{notice_type} (Trig {trig_num})" if trig_num else notice_type,
+        title=title_str,
         url="https://gcn.nasa.gov/notices",
         ra_deg=ra_deg,
         dec_deg=dec_deg,
@@ -495,6 +557,7 @@ def parse_classic_text_notice(topic: str, raw_bytes: bytes) -> ParsedAlert | Non
         event_date=ev_date,
         aliases=aliases,
         instrument=instrument,
+        is_human_refined=is_human_refined,
     )
 
 

@@ -56,7 +56,7 @@ telescopes:
         kind: "optical_imaging"
 
 gcn:
-  # Live NASA GCN Kafka topics (Fermi GBM degree-scale flight/final notices excluded by default)
+  # Live NASA GCN Kafka topics (includes Fermi-GBM Final Position for dashboard refinements; Telegram muted > max_error_arcmin)
   topics:
     - "gcn.circulars"
     - "gcn.notices.einstein_probe.wxt.alert"
@@ -66,6 +66,7 @@ gcn:
     - "gcn.classic.text.FERMI_LAT_POS_INI"
     - "gcn.classic.text.FERMI_LAT_POS_UPD"
     - "gcn.classic.text.FERMI_LAT_OFFLINE"
+    - "gcn.classic.text.FERMI_GBM_FIN_POS"
     - "gcn.notices.svom.voevent.eclairs"
     - "gcn.notices.svom.voevent.mxt"
     - "gcn.notices.svom.voevent.vt"

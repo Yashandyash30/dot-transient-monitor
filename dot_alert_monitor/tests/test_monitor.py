@@ -806,6 +806,120 @@ class TestAntiSpamAndPipeline(unittest.TestCase):
             self.assertIn("icon-gcn", index_html)
             pipe.store.close()
 
+    def test_fermi_gbm_fin_pos_hitl_refinement_and_t0_matching(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = load_config()
+            cfg.storage["db_path"] = str(tmp_path / "state.db")
+            cfg.web["reports_dir"] = str(tmp_path / "reports")
+            # Keep notify_statuses active to verify Telegram stays muted >25' and fires <=25'
+            cfg.alerts["notify_statuses"] = ["OBSERVABLE_NOW", "OBSERVABLE_TONIGHT"]
+
+            # Config must subscribe to Fermi-GBM Final Position
+            self.assertIn("gcn.classic.text.FERMI_GBM_FIN_POS", cfg.gcn.get("topics", []))
+
+            pipe = AlertPipeline(cfg)
+
+            # 1. Existing GRB261209A from circular (T0 = 2026-12-09T15:03:15Z, no trigger alias yet to test T0 +-30s)
+            init_circ = parse_circular(
+                {
+                    "circularId": 46430,
+                    "subject": "GRB 261209A: Fermi GBM Final Real-time Localization",
+                    "submitter": "Fermi GBM Team",
+                    "body": (
+                        "At 15:03:15 UT on 9 Dec 2026, Fermi GBM triggered on GRB 261209A.\n"
+                        "RA = 287.1, Dec = -8.9 (J2000), with a statistical uncertainty of 16.0 degrees."
+                    ),
+                },
+                cfg.filter_patterns,
+                cfg.enabled_categories,
+            )
+            assert init_circ is not None
+            self.assertEqual(init_circ.trigger_time_utc, "2026-12-09T15:03:15Z")
+            res_init = pipe.process_alert(init_circ, dry_run=False, force=True, notify=False)
+            self.assertEqual(res_init["event_id"], "GRB261209A")
+            self.assertEqual(res_init["overall_status"], "ERR_TOO_LARGE")
+            self.assertFalse(res_init["should_notify"])
+
+            # 2. 15:10 UT automated Fermi-GBM Final Position notice (RECORD_NUM: 0, 16.00 deg)
+            auto_notice_raw = (
+                "TITLE:           GCN/FERMI NOTICE\n"
+                "NOTICE_DATE:     Wed 09 Dec 26 15:10:02 UT\n"
+                "NOTICE_TYPE:     Fermi-GBM Final Position\n"
+                "RECORD_NUM:      0\n"
+                "TRIGGER_NUM:     818521400\n"
+                "GRB_RA:          287.100d {+19h 08m 24s} (J2000),\n"
+                "GRB_DEC:         -8.900d {-08d 54' 00\"} (J2000),\n"
+                "GRB_ERROR:       16.00 [deg radius, statistical only, 68% containment]\n"
+                "GRB_DATE:        21004 TJD;   343 DOY;   26/12/09\n"
+                "GRB_TIME:        54195.00 SOD {15:03:15.00} UT\n"
+                "COMMENTS:        Fermi-GBM Final Position.\n"
+            ).encode("utf-8")
+            auto_alert = parse_notice("gcn.classic.text.FERMI_GBM_FIN_POS", auto_notice_raw)
+            assert auto_alert is not None
+            self.assertEqual(auto_alert.event_id, "FERMI_GBM_818521400")
+            self.assertEqual(auto_alert.trigger_time_utc, "2026-12-09T15:03:15Z")
+            self.assertFalse(auto_alert.is_human_refined)
+            self.assertAlmostEqual(auto_alert.error_arcsec, 16.0 * 3600.0, places=1)
+
+            res_auto = pipe.process_alert(auto_alert, dry_run=False, force=False, notify=False)
+            self.assertFalse(res_auto.get("skipped", False))
+            # Linked to GRB261209A via T0 (+-30s)
+            self.assertEqual(res_auto["event_id"], "GRB261209A")
+            self.assertFalse(res_auto["should_notify"])
+
+            # 3. 17:56 UT human-in-the-loop Fermi-GBM Final Position notice (reuses RECORD_NUM: 0, 10.04 deg)
+            hitl_notice_raw = (
+                "TITLE:           GCN/FERMI NOTICE\n"
+                "NOTICE_DATE:     Wed 09 Dec 26 17:56:12 UT\n"
+                "NOTICE_TYPE:     Fermi-GBM Final Position\n"
+                "RECORD_NUM:      0\n"
+                "TRIGGER_NUM:     818521400\n"
+                "GRB_RA:          292.133d {+19h 28m 32s} (J2000),\n"
+                "GRB_DEC:         +6.121d {+06d 07' 16\"} (J2000),\n"
+                "GRB_ERROR:       10.04 [deg radius, statistical only, 68% containment]\n"
+                "GRB_DATE:        21004 TJD;   343 DOY;   26/12/09\n"
+                "GRB_TIME:        54195.00 SOD {15:03:15.00} UT\n"
+                "COMMENTS:        Fermi-GBM Final Position.\n"
+                "COMMENTS:        This is a human-in-the-loop localization.\n"
+            ).encode("utf-8")
+            hitl_alert = parse_notice("gcn.classic.text.FERMI_GBM_FIN_POS", hitl_notice_raw)
+            assert hitl_alert is not None
+            self.assertTrue(hitl_alert.is_human_refined)
+            self.assertIn("Human-in-the-loop", hitl_alert.title)
+            self.assertNotEqual(auto_alert.source_id, hitl_alert.source_id)
+
+            res_hitl = pipe.process_alert(hitl_alert, dry_run=False, force=False, notify=False)
+            self.assertFalse(res_hitl.get("skipped", False))
+            self.assertEqual(res_hitl["event_id"], "GRB261209A")
+            self.assertEqual(res_hitl["overall_status"], "ERR_TOO_LARGE")
+            self.assertFalse(res_hitl["should_notify"])
+            self.assertFalse(res_hitl["telegram_sent"])
+
+            ev = pipe.store.get_event("GRB261209A")
+            assert ev is not None
+            self.assertAlmostEqual(ev["ra_deg"], 292.133, places=3)
+            self.assertAlmostEqual(ev["dec_deg"], 6.121, places=3)
+            self.assertAlmostEqual(ev["error_arcsec"], 10.04 * 3600.0, places=1)
+            self.assertEqual(ev["was_notified"], 0)
+            self.assertEqual(ev["overall_status"], "ERR_TOO_LARGE")
+
+            linked = pipe.store.get_event_alerts("GRB261209A")
+            source_ids = {a["source_id"] for a in linked}
+            self.assertIn(auto_alert.source_id, source_ids)
+            self.assertIn(hitl_alert.source_id, source_ids)
+            self.assertEqual(len(linked), 3)
+
+            master_html = (cfg.reports_dir / "GRB261209A.html").read_text(encoding="utf-8")
+            self.assertIn("292.133", master_html)
+            self.assertIn("6.121", master_html)
+            self.assertIn("Human-in-the-loop", master_html)
+
+            index_html = (cfg.reports_dir / "index.html").read_text(encoding="utf-8")
+            self.assertIn("292.133", index_html)
+            self.assertIn("6.121", index_html)
+            pipe.store.close()
+
 
 if __name__ == "__main__":
     unittest.main()

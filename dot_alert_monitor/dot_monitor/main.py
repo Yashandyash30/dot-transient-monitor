@@ -134,13 +134,15 @@ class AlertPipeline:
                     )
             return {"skipped": True, "reason": "no_coords", "canonical_event_id": canonical_id}
 
-        # Use tightest localization for observability evaluation & canonical report
+        # Use tightest localization (or newer HITL refinement at same tier) for evaluation & canonical report
         prev = self.store.get_event(canonical_id)
         eval_ra, eval_dec, eval_err = alert.ra_deg, alert.dec_deg, alert.error_arcsec
         if prev is not None and prev.get("ra_deg") is not None and prev.get("dec_deg") is not None:
             prev_err = prev.get("error_arcsec")
             incoming_tighter = alert.error_arcsec is not None and (
-                prev_err is None or alert.error_arcsec < prev_err
+                prev_err is None
+                or alert.error_arcsec < prev_err
+                or (alert.is_human_refined and alert.error_arcsec <= prev_err)
             )
             if not incoming_tighter:
                 eval_ra = float(prev["ra_deg"])
@@ -276,6 +278,7 @@ class AlertPipeline:
                 trigger_time_utc=alert.trigger_time_utc,
                 aliases=alert.aliases,
                 instrument=alert.instrument,
+                is_human_refined=alert.is_human_refined,
             )
             self.store.link_alert(
                 canonical_event_id=canonical_id,
